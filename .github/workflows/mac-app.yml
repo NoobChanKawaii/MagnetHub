@@ -1,0 +1,36 @@
+name: Build Mac App
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+      - name: Build MagnetHub.app
+        run: |
+          python -m PyInstaller --noconfirm --windowed --name MagnetHub \
+            --add-data "school-slack-hubot:school-slack-hubot" \
+            --add-data "version.txt:." \
+            --add-data "更新先URL.txt:." \
+            school-slack-hubot/app.py
+          codesign --force --deep --sign - dist/MagnetHub.app || true
+          xattr -cr dist/MagnetHub.app || true
+          cd dist && zip -r ../MagnetHub.app.zip MagnetHub.app && cd ..
+          ls -lh MagnetHub.app.zip
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagnetHub.app
+          path: MagnetHub.app.zip
+      - name: Attach to Release v29
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v29
+          files: MagnetHub.app.zip
