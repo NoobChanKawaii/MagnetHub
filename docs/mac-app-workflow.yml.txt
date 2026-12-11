@@ -24,6 +24,9 @@ jobs:
       - name: Build MagnetHub.app (universal)
         working-directory: school-slack-hubot/app
         run: |
+          V="$(tr -d ' \n' < ../../version.txt)"
+          grep -q "\"version\": \"${V}.0.0\"" src-tauri/tauri.conf.json || { echo "tauri.conf.json の version が v${V} と不一致"; exit 1; }
+          grep -q "APP_VERSION = '${V}'" src/update-keys.js || { echo "update-keys.js の APP_VERSION が v${V} と不一致"; exit 1; }
           npm ci
           npm run sync-www
           # アイコン一式（32x32.png / 128x128.png / 128x128@2x.png / icon.icns / icon.ico）は
@@ -49,13 +52,15 @@ jobs:
               --notes "Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
           gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber
       - name: Put app zip in repo (raw URL for in-app update)
-        # 旧版アプリは WebView fetch で取得するため CORS 可の raw.githubusercontent.com が必要。
-        # Releases ダウンロードは CORS ヘッダが無く fetch が必ず失敗する（v29→v30 の停止原因）。
+        # 旧版アプリ（v29/v30）は WebView fetch で取得するため CORS 可の raw.githubusercontent.com が必要。
+        # Releases ダウンロードは転送先に CORS ヘッダが無く fetch が必ず失敗する（v29-v30 の停止原因）。
+        # v32 から版ごとのパス release/v<版>/ に置く（署名前の manifest と食い違う時間を作らない）。
         run: |
-          mkdir -p release
-          cp MagnetHub.app.zip release/MagnetHub.app.zip
+          V="$(tr -d ' \n' < version.txt)"
+          mkdir -p "release/v${V}"
+          cp MagnetHub.app.zip "release/v${V}/MagnetHub.app.zip"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release/MagnetHub.app.zip
-          git diff --cached --quiet || git commit -m "MagnetHub.app.zip v$(tr -d ' \n' < version.txt) (in-app update)"
+          git add "release/v${V}/MagnetHub.app.zip"
+          git diff --cached --quiet || git commit -m "MagnetHub.app.zip v${V} (in-app update)"
           git push
