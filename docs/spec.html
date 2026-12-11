@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MagnetHub 仕様書</title>
+<meta name="description" content="MagnetHub（非公式・開発中）の仕様書。機能、仕組み、データの保管、読み取り専用の範囲、更新方法。">
+<style>
+:root{--ink:#17352a;--sub:#4c6a5e;--line:#d7e6dd;--bg:#f7fbf8;--card:#fff;--accent:#0e8a63}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:var(--ink);background:var(--bg);line-height:1.85}
+main{max-width:860px;margin:0 auto;padding:48px 20px 80px}
+h1{font-size:2rem;margin:0 0 4px}
+.lead{color:var(--sub);margin:0 0 8px}
+.meta{font-size:.9rem;color:var(--sub);margin-bottom:32px}
+h2{font-size:1.25rem;margin:40px 0 12px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+h3{font-size:1.05rem;margin:24px 0 8px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);font-size:.95rem}
+th{width:220px;background:#eef7f1;font-weight:600}
+tr:last-child th,tr:last-child td{border-bottom:none}
+ul{padding-left:1.4em;margin:8px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin:12px 0}
+.note{background:#fff8e6;border:1px solid #f0dfae;border-radius:12px;padding:14px 18px}
+a{color:var(--accent)}
+code{background:#eef7f1;padding:1px 6px;border-radius:6px;font-size:.9em}
+footer{margin-top:56px;color:var(--sub);font-size:.9rem}
+@media(max-width:640px){th{width:130px}main{padding-top:32px}}
+</style>
+</head>
+<body>
+<main>
+<h1>MagnetHub 仕様書</h1>
+<p class="lead">Slack・Gmail・N Lobbyに散らばる学校の連絡を、要点だけにまとめて表示する非公式アプリ</p>
+<p class="meta">最終更新: 2026-12-11 ／ バージョン: v33 ／ 状態: 開発中（配布方法について学校へ相談中）<br>
+紹介ページ: <a href="./">https://noobchankawaii.github.io/MagnetHub/</a> ／ ソースコード: <a href="https://github.com/NoobChanKawaii/MagnetHub">github.com/NoobChanKawaii/MagnetHub</a></p>
+
+<div class="note">MagnetHubは学校公式アプリではありません。生徒が自分の連絡を見落とさないために開発している非公式ツールです。配布にあたっては、学校の許可と条件を確認したうえで進める想定です。</div>
+
+<h2>1. 目的</h2>
+<p>学校の連絡はSlack・Gmail・N Lobbyの3か所に分散しており、メンション付きでも不要な連絡、メンションなしでも重要な連絡が混ざるため、見落としや確認の負担が大きくなっています。MagnetHubは3つの連絡網を1か所に集め、長文を「何の連絡か／締切・日時／自分がすること」の要点に圧縮し、フィルターで必要な連絡だけを表示することで、この負担を減らすことを目的としています。</p>
+
+<h2>2. 機能</h2>
+<table>
+<tr><th>3ソース収集</th><td>Slack・Gmail・N Lobbyを同じ学校アカウントで読み取り、1つの新着リストに統合。同じ連絡が複数に届いた場合は1件にまとめて表示（名寄せ）。収集は標準で全部オン。</td></tr>
+<tr><th>要点圧縮</th><td>すべての連絡を一行の要点（何の連絡か｜締切・日時｜自分がすること）に圧縮。全文は詳細画面で確認可能。</td></tr>
+<tr><th>フィルター</th><td>チャンネル・送信者・キーワード・メンション種別・締切語などの条件ブロックで、拾う／弱める連絡を設定可能。コース別のプリセット、プロファイル切替、要る／要らないの投票による学習。</td></tr>
+<tr><th>締切の繰り上げ</th><td>締切・提出期限を含む連絡を優先表示。任意設定で、朝に締切が近い連絡をまとめて通知。</td></tr>
+<tr><th>コンシェルジュ</th><td>アプリ内チャットで「同好会の告知は拾って」など自然な言葉でフィルターを調整。権限はフィルターと整理のみで、送信や削除は行わない。</td></tr>
+<tr><th>一括既読・元投稿へ移動</th><td>新着をまとめて既読化。連絡をクリックすると元のSlack投稿などへ移動。</td></tr>
+<tr><th>自動更新</th><td>起動時に新版を確認し、署名とハッシュが一致した場合のみ自動で入れ替えて再起動。再ダウンロードやコマンド操作は不要。</td></tr>
+</table>
+
+<h2>3. 仕組み</h2>
+<ul>
+<li><strong>収集</strong>: アプリ内のブラウザ画面で、利用者本人がログインしたSlack・Gmail・N Lobbyを定期的に読み取ります（アプリ起動中）。公式APIやボットは使わず、画面に表示される内容の読み取りのみです。</li>
+<li><strong>判定・要約</strong>: 重要度の判定、要点圧縮、コンシェルジュはすべて端末内のルールと軽量なローカル処理で行います。連絡本文を外部AIや第三者へ送信しません。</li>
+<li><strong>ログイン</strong>: 初回にGoogle公式ログイン画面で学校アカウントにログインします。パスワードはMagnetHubが受け取りも保存もしません。ログイン状態は端末内に保持され、ログアウトするまで維持されます。</li>
+</ul>
+
+<h2>4. データの保管とプライバシー</h2>
+<table>
+<tr><th>保管場所</th><td>連絡内容・設定・フィルター・既読状態は、利用者の端末内だけに保存。運営者のサーバーには送信・保存しません。</td></tr>
+<tr><th>暗号化</th><td>保存データはAES-256-GCMで暗号化。復号鍵はOSの安全領域（macOS Keychain／Windows DPAPI／Android Keystore）に保管し、端末外へ出しません。</td></tr>
+<tr><th>外部通信</th><td>通信先は、利用者がログインしたSlack・Gmail・N Lobbyと、更新確認先（GitHub）のみ。広告・解析・追跡は行いません。</td></tr>
+<tr><th>削除</th><td>設定画面の「ログアウトして全データ削除」で端末内の暗号化データと鍵を削除可能。</td></tr>
+</table>
+
+<h2>5. 読み取り専用の範囲</h2>
+<ul>
+<li>行うこと: 連絡の読み取り、既読表示が付く場合があります（学校側の仕様による）。</li>
+<li>行わないこと: メッセージ送信、リアクション、チャンネル参加、設定変更など、利用者の代わりとなる操作は一切実行しません。送信機能自体を実装していません。</li>
+</ul>
+
+<h2>6. 更新方法</h2>
+<ul>
+<li>アプリ起動時に更新情報（manifest）を確認し、新版がある場合は自動で取得します。</li>
+<li>取得したファイルはEd25519署名とSHA-256ハッシュを検証し、一致した場合のみ入れ替えます。改ざんされたファイルは適用されません。</li>
+<li>更新に失敗した場合は理由を表示し、次回起動時に再試行します。利用者の設定やデータは更新で消えません。</li>
+</ul>
+
+<h2>7. 対応環境</h2>
+<table>
+<tr><th>Mac</th><td>アプリ（.app）として配布。解凍して「アプリケーション」フォルダへ入れて開くだけ。以後は自動更新。</td></tr>
+<tr><th>Windows</th><td>配布用zipから起動。以後は自動更新。</td></tr>
+<tr><th>Android</th><td>対応予定（開発中）。iPhoneは対象外。</td></tr>
+</table>
+
+<h2>8. 制限・注意事項</h2>
+<ul>
+<li>収集はアプリ起動中に行われます。端末を閉じている間の連絡は、次回起動時にまとめて取得します。</li>
+<li>各サービスの画面仕様が変わると、一時的に収集できなくなる場合があります。その場合は画面に理由と前回成功時刻を表示します。</li>
+<li>学校・Slack・Googleの規約や校則の範囲で利用する想定です。</li>
+</ul>
+
+<h2>9. 配布について</h2>
+<p>現在は開発者本人の端末でのみ使用しています。希望する生徒への配布を検討しており、配布してよいか、必要な手続きや条件があるかを学校へ相談する段階です。ソースコード、プライバシーポリシー、ファイルのハッシュはGitHubリポジトリで公開し、安全性を誰でも確認できる形にしています。</p>
+
+<footer>MagnetHub（非公式・開発中）／ 仕様は開発の進捗により変更される場合があります。</footer>
+</main>
+</body>
+</html>
