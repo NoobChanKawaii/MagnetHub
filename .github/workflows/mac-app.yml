@@ -1,6 +1,6 @@
 name: mac-app
-# Mac用アプリ（universal: Apple Silicon + Intel）のビルドと配布。
-# 利用者は MagnetHub.app.zip を解凍して「アプリケーション」へ入れて開くだけ。
+# Mac用 MagnetHub.app をビルドして Releases に置く。
+# 利用者は MagnetHub.app.zip を解凍して MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけ。
 # 以後の更新はアプリ単体（起動時に署名・ハッシュ検証して自動入替＋再起動）。コマンド不要。
 # push では走らせない（アセットが変わると署名済み manifest のハッシュと合わなくなるため手動実行のみ）。
 on:
@@ -18,11 +18,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build MagnetHub.app (universal)
         working-directory: school-slack-hubot/app
         run: |
           npm ci
           npm run sync-www
+          # アイコン一式 (32x32.png / 128x128.png / 128x128@2x.png / icon.icns / icon.ico) は
+          # バイナリのためリポジトリに置けず、ビルド時に生成する (tauri.conf.json の bundle.icon 参照)。
+          python3 -m pip install --quiet pillow
+          python3 tools/make-icons.py
+          ls -l src-tauri/icons
           npm run tauri build -- --target universal-apple-darwin --bundles app
       - name: Zip app (ditto, structure preserved)
         run: |
