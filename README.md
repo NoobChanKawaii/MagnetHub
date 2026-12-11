@@ -9,3 +9,10 @@
 
 
 注: 背景画像・アイコン等のバイナリは release/MagnetHub-PC.zip.b64 内のzipに含まれます。
+
+## ダウンロード（重要）
+
+[Releases](https://github.com/NoobChanKawaii/MagnetHub/releases) の **MagnetHub-PC.zip** をダウンロードしてください。
+GitHubの「Code → Download ZIP」は実行権限が落ちて `アプリを作る-Mac.command` が
+`permission denied` になるため、使わないでください。Release版zipは実行権限付きで、
+解凍してダブルクリックするだけで開けます（chmod不要）。
