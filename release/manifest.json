@@ -1,6 +1,6 @@
 {
-  "version": "30",
-  "zip_url": "https://github.com/NoobChanKawaii/MagnetHub/releases/download/v30/MagnetHub.app.zip",
-  "sha256": "f45828e4ab2799d8315e1d6061137e03e2580e3dfa1db701aeb36cd730336837",
-  "signature": "b3801031c00bf16f23974a1a610639f8f5b6dcff8208ce7615a33d81ff9e13350d14daf7296f8f271b51dd34af963e5961caaec018e94bb01cb4538da936c502"
+  "version": "31",
+  "zip_url": "https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/MagnetHub.app.zip",
+  "sha256": "af26248726bf401b76a780a10a57ac0bb3ed1eeba1db4d08d801485713dd894c",
+  "signature": "91c91721e72e7053bbade9cdf48d80809c18b4a3ef8e6d62d2fd0ff799e9a436bd2a14bddcf2e61176784226bc91a669215ae9c4a2c79ed075257b4365fb0b09"
 }
