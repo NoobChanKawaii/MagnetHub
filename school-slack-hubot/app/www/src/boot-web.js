@@ -26,3 +26,22 @@ try {
 const s = document.createElement('script');
 s.src = './app.js';
 document.body.appendChild(s);
+
+// 新しい版の通知だけ（適用は起動ファイル側。個人情報は送らない・manifestのGETのみ）
+try {
+  const { APP_VERSION, DEFAULT_MANIFEST_URL } = await import('./update-keys.js');
+  const m = await (await fetch(DEFAULT_MANIFEST_URL, { credentials: 'omit' })).json();
+  const newer = String(m?.version ?? '').split('.').map(Number)
+    .some((n, i) => n > (Number(APP_VERSION.split('.')[i]) || 0)
+      && String(m.version).split('.').slice(0, i).every((p, j) => Number(p) === (Number(APP_VERSION.split('.')[j]) || 0)));
+  if (newer) {
+    const bar = document.createElement('div');
+    bar.textContent = `MagnetHub の新しい版（v${m.version}）があります。フォルダの「起動-Mac.command」を開くと自動で更新されます。`;
+    bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:9999;'
+      + 'background:rgba(10,30,22,.92);color:#eafff3;padding:12px 18px;border-radius:999px;'
+      + 'font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.35);cursor:pointer';
+    bar.title = 'クリックで閉じる';
+    bar.onclick = () => bar.remove();
+    document.body.appendChild(bar);
+  }
+} catch { /* オフライン等は無視 */ }

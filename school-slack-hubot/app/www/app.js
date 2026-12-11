@@ -435,7 +435,9 @@
           return;
         }
         if (ev.target.closest("a")) return;
-        if (ev.target.closest(".acts")) return; // ボタン周りの誤爆で元の投稿へ飛ばない
+        // 右側の操作列（時刻・ボタン・その周囲）は丸ごと「飛ばない」領域。
+        // ボタンの隙間・時刻表示・余白を押しても元の投稿へ飛ばない（誤爆防止の仕様）
+        if (ev.target.closest(".side")) return;
         setCursor(idx, false);
         if (clickDetail()) openItem(it); else openSlack(it);
       } catch (e) { toast(e.message, "error"); }

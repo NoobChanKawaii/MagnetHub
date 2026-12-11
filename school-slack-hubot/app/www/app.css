@@ -2632,8 +2632,12 @@ html.paused .nature-slide { transition: none !important; }
 
 .btn-flex { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* 要る/要らない等の行アクション: 大きく、誤爆しない当たり判定 */
-.row .side .acts { gap: 6px; padding: 6px; margin: -6px; }
+/* 要る/要らない等の行アクション: 大きく、誤爆しない当たり判定。
+   常に見える（hoverで出現すると狙いがずれる）／拡大アニメーションなし（標的が動かない） */
+.row .side .acts { gap: 6px; padding: 8px; margin: -8px; opacity: .75; }
+.row:hover .side .acts, .row.cursor .side .acts { opacity: 1; }
+.row .side .acts:has(.btn:hover) { transform: none; }
+.row .side { padding: 4px 2px 4px 10px; margin: -4px -2px -4px 0; cursor: default; }
 .row .side .acts .btn.icon { width: 44px; height: 40px; min-width: 44px; border-radius: 14px; }
 .row .side .acts .btn.icon svg { width: 20px; height: 20px; }
 .row .side .acts .btn.fb-up, .row .side .acts .btn.fb-down { width: 52px; min-width: 52px; }

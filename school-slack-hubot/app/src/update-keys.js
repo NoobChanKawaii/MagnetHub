@@ -7,3 +7,6 @@ export const UPDATE_PUBLIC_KEYS = ['c4f5852235a86ac7e26e8ff503d1b3c334dcf88b5c51
 export const BUNDLED_VERSIONS = { presets: '0', rules: '0' };
 
 export const DEFAULT_MANIFEST_URL = 'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/manifest.json';
+
+// この配布物の版（version.txt と揃える）。アプリ内更新通知の比較に使う
+export const APP_VERSION = '28';
