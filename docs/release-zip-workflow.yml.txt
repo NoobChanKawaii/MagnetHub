@@ -1,0 +1,35 @@
+name: release-zip
+# 配布用zipをGitHub Releasesに置く。Code ZIPは実行権限が落ちて
+# .commandがpermission deniedになるため、公式ダウンロードはReleaseアセット。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release zip (exec bits preserved)
+        run: |
+          base64 -d release/MagnetHub-PC.zip.b64 > MagnetHub-PC.zip
+          python3 - <<'PY'
+          import zipfile, sys
+          z = zipfile.ZipFile("MagnetHub-PC.zip")
+          bad = [i.filename for i in z.infolist()
+                 if i.filename.endswith(".command") and not (i.external_attr >> 16) & 0o100]
+          print("command files:", [i.filename for i in z.infolist() if i.filename.endswith(".command")])
+          sys.exit(1 if bad else 0)
+          PY
+          sha256sum MagnetHub-PC.zip > MagnetHub-PC.zip.sha256
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(tr -d ' \n' < version.txt)"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "MagnetHub $TAG" \
+              --notes "ダウンロードは MagnetHub-PC.zip です（Code ZIPは実行権限が落ちるため使わないでください）。解凍して アプリを作る-Mac.command / アプリを作る-Windows.bat をダブルクリックしてください。"
+          gh release upload "$TAG" MagnetHub-PC.zip MagnetHub-PC.zip.sha256 --clobber
