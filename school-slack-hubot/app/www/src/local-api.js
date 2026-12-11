@@ -6,6 +6,8 @@ import { normalizeProfiles, FilterError, presetCatalog } from './core/filters.js
 import { SecureStoreError } from './secure-store.js';
 import { login, getSession, logout, SLACK_WORKSPACE, APP_VERSION } from './session.js';
 import { conciergeReply, applyProposal } from './concierge.js';
+import { loadLearning, recordFeedback, learnedWeights, feedbackOf } from './learning.js';
+import { digestConfig, nearDeadlines } from './morning-digest.js';
 
 /** 完全削除の確認トークン。UI は利用者の明示確認を経たときだけこれを送る（誤爆・誤送信で消えないように）。 */
 export const WIPE_CONFIRM = 'DELETE_ALL_LOCAL_DATA';
@@ -92,15 +94,21 @@ export function createLocalApi({ store, runCheck = null }) {
     const active = (await store.get('active_profile')) ?? state.profileId;
     const profile = profiles.find(p => p.id === active) ?? profiles[0];
     // 定期チェック（通知判定）と同じ条件で判定する（画面と通知で重要度が食い違わないように）
-    return judgeAll(raw, profile, state.judgeOpt ?? {}).map(it=>({excluded:false,category:'',...it}));
+    const settings = defaultSettings(await store.get('settings'));
+    const learning = await loadLearning(store);
+    const judgeOpt = { ...(state.judgeOpt ?? {}),
+      learned: learnedWeights(learning, settings.learning), learningCap: settings.learning.cap };
+    return judgeAll(raw, profile, judgeOpt).map(it=>({excluded:false,category:'',feedback:feedbackOf(learning,it),...it,feedback:feedbackOf(learning,it)}));
   }
 
   async function filtersPayload() {
     const profiles = await loadProfiles(store);
     const active = (await store.get('active_profile')) ?? profiles[0].id;
     const st=defaultSettings(await store.get('settings'));
+    const learningState = await loadLearning(store);
     return { profiles, active_profile: profiles.some(p => p.id === active) ? active : profiles[0].id,
       presets: presetCatalog(), my_names: st.workspace.my_names, scope: st.scope, learning: st.learning,
+      feedback_count: Object.keys(learningState.votes).length,
       suggestions: [], override: null, share: false };
   }
 
@@ -134,7 +142,11 @@ export function createLocalApi({ store, runCheck = null }) {
         const c=chans[key]??={name:key,is_dm:!!it.is_dm,source:it.source,category:it.category||'',total:0,unread:0,today:0,high:0,latest:''};
         c.total++;c.unread+=!it.read;c.today+=(it.created_at||'').slice(0,10)===today;c.high+=it.level==='high';c.latest=c.latest>(it.created_at||'')?c.latest:(it.created_at||'');}
       const profs=await loadProfiles(store), activeId=(await store.get('active_profile'))??(await store.get('state'))?.profileId, prof=profs.find(x=>x.id===activeId)??profs[0];
-      return { total:vis.length, unread:vis.filter(x=>!x.read).length, high:vis.filter(x=>x.level==='high').length, mentions:vis.filter(x=>x.is_mention).length, dms:vis.filter(x=>x.is_dm).length, recent:vis.slice(0,20), by_source:Object.fromEntries(SOURCES.map(src=>{const l=vis.filter(x=>(x.sources??[x.source]).includes(src));return [src,{total:l.length,unread:l.filter(x=>!x.read).length,high:l.filter(x=>x.level==='high').length}];})), now:now.toISOString(), extras:{}, digest:null, setup_done:false,
+      return { total:vis.length, unread:vis.filter(x=>!x.read).length, high:vis.filter(x=>x.level==='high').length, mentions:vis.filter(x=>x.is_mention).length, dms:vis.filter(x=>x.is_dm).length, recent:vis.slice(0,20), by_source:Object.fromEntries(SOURCES.map(src=>{const l=vis.filter(x=>(x.sources??[x.source]).includes(src));return [src,{total:l.length,unread:l.filter(x=>!x.read).length,high:l.filter(x=>x.level==='high').length}];})), now:now.toISOString(), extras:{}, setup_done:false,
+        digest: await (async () => { const cfg = digestConfig(defaultSettings(await store.get('settings')));
+          if (!cfg.enabled) return null;
+          const near = nearDeadlines(vis, { now });
+          return { enabled: true, time: cfg.time, count: near.length, items: near }; })(),
         today:{total:todays.length,high:todays.filter(x=>x.level==='high').length,medium:todays.filter(x=>x.level==='medium').length,
           unread:vis.filter(x=>!x.read).length,unread_high:vis.filter(x=>!x.read&&x.level==='high').length,
           mentions_unread:vis.filter(x=>!x.read&&x.is_mention).length,dm_unread:vis.filter(x=>!x.read&&x.is_dm).length},
@@ -235,7 +247,9 @@ export function createLocalApi({ store, runCheck = null }) {
       const items = await judgedItems();
       const profiles = await loadProfiles(store);
       const active = (await store.get('active_profile')) ?? profiles[0].id;
-      return { ok: true, ...conciergeReply(body.message, { items, profiles, activeProfile: active }) };
+      const settings = defaultSettings(await store.get('settings'));
+      return { ok: true, ...conciergeReply(body.message, { items, profiles, activeProfile: active,
+        learning: await loadLearning(store), learningOpt: settings.learning }) };
     }
     if (is('/api/concierge/apply') && method === 'POST') {
       try { return await applyProposal(store, body.proposal, { loadProfiles }); }
@@ -243,9 +257,19 @@ export function createLocalApi({ store, runCheck = null }) {
     }
     if (is('/api/status')) return statusPayload();
     if (is('/api/activity')) return { entries: [], events: [] };
-    if (is('/api/notifications') && method==='GET') return { entries: [], held: [] };
+    if (is('/api/notifications') && method==='GET') {
+      const entries = (await store.get('notification_entries').catch(() => null)) ?? [];
+      const after = q.get('after');
+      const idx = after ? entries.findIndex(e => e.id === after) : -1;
+      return { entries: idx >= 0 ? entries.slice(0, idx) : entries, held: [] };
+    }
+    if (is('/api/feedback') && method === 'POST') {
+      const items = await judgedItems();
+      const r = await recordFeedback(store, items, idList(body), body.vote);
+      return { ok: true, ...r, suggestions: [] };
+    }
     if (is('/api/update')) return { configured:false, versions:{app:APP_VERSION,presets:'-',rules:'-'}, last_check:null };
-    if (is('/api/feedback')||is('/api/settings/reset')||is('/api/update/check')||is('/api/suggestions/apply')||is('/api/override')||is('/api/filters/course-blocks'))
+    if (is('/api/settings/reset')||is('/api/update/check')||is('/api/suggestions/apply')||is('/api/override')||is('/api/filters/course-blocks'))
       return { ok:true, suggestions:[], added:[] };
     if (is('/api/filters/preview')) { const items=await judgedItems();
       return { levels:{high:items.filter(x=>x.level==='high').length,medium:items.filter(x=>x.level==='medium').length,low:items.filter(x=>x.level==='low').length},

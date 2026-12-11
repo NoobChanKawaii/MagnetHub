@@ -4,6 +4,27 @@
 import { createCollector } from './collectors.js';
 import { runCollection } from './pipeline.js';
 import { SOURCES } from './core/hub.js';
+import { loadLearning, learnedWeights } from './learning.js';
+import { digestDue, buildDigestEntry } from './morning-digest.js';
+import { judgeAll, loadProfiles } from './pipeline.js';
+
+/** 朝の締切まとめ（任意・既定オフ）: 設定時刻〜正午に1日1回、通知ベルへ1件だけ入れる。 */
+export async function maybeMorningDigest(store, now = new Date()) {
+  const settings = (await store.get('settings').catch(() => null)) ?? {};
+  const state = (await store.get('state').catch(() => null)) ?? {};
+  if (!digestDue(settings, state, now)) return null;
+  const raw = (await store.get('items').catch(() => null)) ?? [];
+  const profiles = await loadProfiles(store);
+  const profile = profiles.find(x => x.id === state.profileId) ?? profiles[0];
+  const entry = buildDigestEntry(judgeAll(raw, profile, state.judgeOpt ?? {}), { now });
+  // 締切0件の日も「出した」扱いにして、その日は再判定しない
+  await store.set('state', { ...state, morningDigestSent: `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}` });
+  if (!entry) return null;
+  const entries = ((await store.get('notification_entries').catch(() => null)) ?? [])
+    .filter(e => e.id !== entry.id);
+  await store.set('notification_entries', [entry, ...entries].slice(0, 50));
+  return entry;
+}
 
 /** store の collect_config（暗号化保存）: {enabled:{slack:true,...}, nlobbyHost} */
 export async function loadCollectConfig(store) {
@@ -35,15 +56,20 @@ export function createRunCheck({ store, fetchers = {}, opt = {} }) {
       if (!collectors.length) {
         const prev = (await store.get('state').catch(() => null)) ?? {};
         await store.set('state', { ...prev, lastAttemptAt: nowIso, status: missing });
-        return { ok: false, error: 'not-configured', reason, status: missing, newImportant: 0 };
+        const digest = await maybeMorningDigest(store).catch(() => null);
+        return { ok: false, error: 'not-configured', reason, status: missing, newImportant: 0, digest: digest?.count ?? 0 };
       }
-      const r = await runCollection(collectors, store, { ...opt, nowIso });
+      const settings = (await store.get('settings').catch(() => null)) ?? {};
+      const learningOpt = { enabled: true, step: 5, cap: 20, ...(settings.learning ?? {}) };
+      const learned = learnedWeights(await loadLearning(store), learningOpt);
+      const r = await runCollection(collectors, store, { ...opt, nowIso, learned, learningCap: learningOpt.cap });
       const status = { ...r.status, ...missing };
       if (unavailable.length) {
         const st = (await store.get('state')) ?? {};
         await store.set('state', { ...st, status });
       }
-      return { ok: true, reason, status, newImportant: r.notifications.length, notifications: r.notifications.length, lastRunAt: r.lastRunAt };
+      const digest = await maybeMorningDigest(store).catch(() => null);
+      return { ok: true, reason, status, newImportant: r.notifications.length, notifications: r.notifications.length, lastRunAt: r.lastRunAt, digest: digest?.count ?? 0 };
     })().finally(() => { running = null; });
     return running;
   };

@@ -9,8 +9,8 @@ const here = new URL('.', import.meta.url);
 const read = (p) => readFileSync(new URL(p, here), 'utf8');
 
 test('バージョン目印は v18', () => {
-  assert.equal(APP_VERSION, '2026-12-11 login-gate v29');
-  assert.match(read('../www/src/session.js'), /login-gate v29'/);
+  assert.equal(APP_VERSION, '2026-12-11 login-gate v30');
+  assert.match(read('../www/src/session.js'), /login-gate v30'/);
 });
 
 test('一括既読: 50件超の未読が全部既読になりバッジ0', async () => {

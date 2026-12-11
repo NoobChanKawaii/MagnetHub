@@ -8,11 +8,11 @@ const read = (p) => readFileSync(new URL(p, here), 'utf8');
 const fakeStore = () => { const m = new Map(); return { m, set: async (k, v) => m.set(k, v), get: async (k) => m.get(k) ?? null, delete: async (k) => m.delete(k), wipeAll: async () => m.clear() }; };
 
 test('v20: 毎回ログインなし（リリース版・既存セッション維持）', async () => {
-  assert.equal(APP_VERSION, '2026-12-11 login-gate v29');
+  assert.equal(APP_VERSION, '2026-12-11 login-gate v30');
   assert.equal(LOGIN_GATE_EVERY_LAUNCH, false);
   const s = fakeStore(); await login(s, { email: 'a@nnn.ed.jp' });
   assert.ok(await getSession(s), '再起動相当でもセッションが残る');
-  assert.match(read('../www/src/session.js'), /login-gate v29'/);
+  assert.match(read('../www/src/session.js'), /login-gate v30'/);
 });
 
 test('v22: Muse連携と詳細検索は削除済み', async () => {

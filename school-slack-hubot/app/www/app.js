@@ -686,7 +686,10 @@
     list.cursor = -1;
     renderList(imp, d.important_unread, []);
     bindList(imp);
-    $$(".dl-list li", view).forEach((li) => li.addEventListener("click", () => openItem(d.deadlines.find((i) => i.id === li.dataset.id))));
+    $$(".dl-list li", view).forEach((li) => li.addEventListener("click", () => {
+      const it = d.deadlines.find((i) => i.id === li.dataset.id) || d.important_unread.find((i) => i.id === li.dataset.id);
+      if (it) openItem(it); else go("inbox", new URLSearchParams({ f: "deadline", sort: "deadline" }));
+    }));
     $$(".tbl tr.link", view).forEach((tr) => tr.addEventListener("click", () => {
       go("inbox", new URLSearchParams({ f: tr.dataset.sender ? "dm" : "all", ...(tr.dataset.src ? { source: tr.dataset.src } : {}) }));
     }));
@@ -1513,7 +1516,7 @@
     view.innerHTML =
       '<div class="page-head"><div><h1>コンシェルジュ</h1><p>フィルター操作と整理整頓をお願いできます。変更は提案だけして、適用は確認後です。外部には何も送りません。</p></div></div>' +
       '<section class="card"><div class="card-b" id="cg-log" aria-live="polite"></div>' +
-      '<div class="card-b"><label class="field"><span>お願い（例: 同好会の告知は拾って／期限切れだけ整理して／今日の要点を教えて）</span>' +
+      '<div class="card-b"><label class="field"><span>お願い（例: 同好会の告知は拾って／雑談の学習を消して／朝の締切まとめを7時にオンにして）</span>' +
       '<input type="text" id="cg-input" placeholder="同好会の告知は拾って" autocomplete="off"></label>' +
       '<button class="btn primary" id="cg-send">送る</button></div></section>';
     const logEl = $("#cg-log");
@@ -1569,7 +1572,7 @@
       return COURSE_KEYS.filter((k) => !have.has(k)).map((k) => (fl.presets.find((x) => x.preset === k) || { name: k }).name);
     };
     const COURSE_CH = { online: ["olcp_ユニット*", "olcp_授業*", "olcp_イベント交流*"], real: ["<年度>_通学*", "<年度>_リアル*", "通学_授業_*"], net: ["普通科_お知らせ*", "info_*"] };
-    const EXTRA = { morning_digest: "朝のダイジェスト", deadline_calendar: "締切カレンダー", unread_nudge: "未読の重要を再通知", channel_health: "チャンネルの健康度", filter_share: "フィルターの共有（書き出し・読み込み）", quiet_batch: "おやすみ時間の分をまとめて送る" };
+    const EXTRA = { morning_digest: "朝の締切まとめ（任意・締切が近い連絡を朝に1回）", deadline_calendar: "締切カレンダー", unread_nudge: "未読の重要を再通知", channel_health: "チャンネルの健康度", filter_share: "フィルターの共有（書き出し・読み込み）", quiet_batch: "おやすみ時間の分をまとめて送る" };
     view.innerHTML =
       '<div class="page-head"><div><h1>セットアップ・使い方</h1><p>基本は「学校アカウントでログイン＋フィルターを選ぶ」だけ。約15分ごとの定期チェックで Slack・Gmail・N Lobby をまとめて見ます。</p></div></div>' +
       '<p class="note">このツールは<b>読み取り専用</b>です。Slack のチャンネル参加・リアクション・送信、Gmail の既読化・ラベル変更・送信、N Lobby の操作は一切しません。ログイン情報・パスワードは保存しません。配布・利用の前に、学校のルールを確認してください。</p>' +
@@ -1600,7 +1603,8 @@
       step(6, "遠隔アップデート", (u ? '<p class="small">現在 <b>v' + h(u.versions.app) + "</b>（プリセット " + h(u.versions.presets) + "／ルール " + h(u.versions.rules) + "）・" + (u.configured ? "最終確認 " + h(u.last_check ? fmtTime(u.last_check) : "—") : "更新元は未設定") + "</p>" : "") +
         '<p class="small sub">配布元が更新を出すと、定期チェックのたびに自動で最新になります（あなたの操作は不要）。設定・既読などのデータは書き換えません。更新元URLは配布元から案内されたものを「設定 → 遠隔アップデート」に入れます。未設定でもそのまま使えます。</p>', !!(u && u.configured)) +
       step(7, "追加機能（任意・既定はオフ）", "" +
-        Object.entries(EXTRA).map(([k, l]) => '<label class="check"><input type="checkbox" data-extra="' + k + '" ' + (s.extras[k].enabled ? "checked" : "") + ">" + h(l) + "</label>").join(""), false) +
+        Object.entries(EXTRA).map(([k, l]) => '<label class="check"><input type="checkbox" data-extra="' + k + '" ' + (s.extras[k].enabled ? "checked" : "") + ">" + h(l) + "</label>").join("") +
+        '<label class="field"><span>朝の締切まとめの時刻</span><input type="time" id="su-digest-time" value="' + h((s.extras.morning_digest && s.extras.morning_digest.time) || "07:30") + '"></label>', false) +
       "</div>" +
       '<div class="setup-done"><button class="btn primary" id="su-save">' + ICON.check + (s.setup_done ? "保存する" : "保存してセットアップを完了") + "</button>" + (s.setup_done ? '<span class="small muted">セットアップは完了しています</span>' : "") + "</div>" +
       '<section class="card"><div class="card-h"><h2>定期チェックの設定（PCで1回だけ）</h2></div><div class="card-b">' +
@@ -1611,6 +1615,7 @@
       SOURCE_KEYS.forEach((src) => (sources[src] = { enabled: $('[data-src-on="' + src + '"]').checked }));
       const extras = {};
       $$("[data-extra]").forEach((el) => (extras[el.dataset.extra] = { enabled: el.checked }));
+      if (extras.morning_digest) extras.morning_digest.time = ($("#su-digest-time") || {}).value || "07:30";
       return {
         workspace: { domain: $("#su-domain").value.trim(), account_hint: $("#su-hint").value.trim(), my_names: parseList($("#su-names").value) },
         hub: { sources, merge: { enabled: $("#su-merge").checked } },

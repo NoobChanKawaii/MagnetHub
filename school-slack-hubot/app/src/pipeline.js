@@ -21,6 +21,7 @@ export function judgeAll(raw, profile, judgeOpt = {}) {
     const judged = judgeItem(merged, {
       blocks: profile.blocks, strictProfile: profile.strict === true || profile.id === 'focus', thresholds: judgeOpt.thresholds,
       myNames: judgeOpt.myNames, channelSets: judgeOpt.channelSets,
+      learned: judgeOpt.learned, learningCap: judgeOpt.learningCap,
     });
     const ai = localAiJudge(merged, { enabled: judgeOpt.localAi !== false });
     const th = judgeOpt.thresholds ?? { high: 80, medium: 60 };
@@ -52,7 +53,7 @@ export async function runCollection(collectors, store, opt = {}) {
   const profiles = await loadProfiles(store);
   const activeId = opt.profileId ?? (await store.get('active_profile'));
   const profile = profiles.find(p => p.id === activeId) ?? profiles[0];
-  const judgeOpt = { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets };
+  const judgeOpt = { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets, learned: opt.learned, learningCap: opt.learningCap };
 
   // 通知済みかどうかは名寄せ後の束で見る。束の誰か1件でも前回からあれば、
   // 新しい出所が既存の束に加わっただけ（または代表が入れ替わっただけ）なので再通知しない。
@@ -86,7 +87,8 @@ export async function runCollection(collectors, store, opt = {}) {
     else if (prevStatus[src]?.lastOkAt) { st.lastOkAt = prevStatus[src].lastOkAt; st.lastOkCount = prevStatus[src].lastOkCount; }
   }
   await store.set('items', all);
-  await store.set('state', { lastRunAt: nowIso, status, profileId: profile.id, judgeOpt });
+  const prevState = (await store.get('state').catch(() => null)) ?? {};
+  await store.set('state', { ...prevState, lastRunAt: nowIso, status, profileId: profile.id, judgeOpt });
 
   const notifications = judged.filter(it =>
     !it.hidden && it.level === 'high' && !it.expired && !it.read
