@@ -82,7 +82,10 @@ export function collectState(source, enabled, st, running) {
   return { state: 'ok', message: '収集中（前回 ' + (st.count ?? 0) + ' 件' + (st.lastOkAt ? '・' + st.lastOkAt.slice(5,16).replace('T',' ') : '') + '）' };
 }
 
-export function createLocalApi({ store, runCheck = null }) {
+/** 最終チェックがこれより古ければ「監視停止の疑い」（PC は 60 秒周期、Android は約15分周期） */
+export const STALE_MS = { pc: 10 * 60e3, android: 45 * 60e3 };
+
+export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, now = () => Date.now() }) {
   let mockMode=false, mockAllRead=false;
   async function judgedItems() {
     let raw = (await store.get('items')) ?? [];
@@ -120,9 +123,13 @@ export function createLocalApi({ store, runCheck = null }) {
       record_count:items.filter(it=>it.source===src&&it.kind!=='login_required').length,
       ...collectState(src,cfg.enabled?.[src]===true,state.status?.[src],!!runCheck?.running)}));
     const anyOk=hub.some(x=>x.state==='ok'), slack=hub.find(x=>x.source==='slack');
-    return {mode:mockMode?'mock':'live',health:mockMode?'mock':runCheck?.running?'running':anyOk?'running':state.lastRunAt||state.lastAttemptAt?'stale':'unknown',
-      login:mockMode?'unknown':slack.state==='login-required'?'logged_out':slack.state==='ok'?'logged_in':'unknown',login_source:mockMode?'mock':null,
-      last_check:state.lastRunAt??state.lastAttemptAt??null,monitor:{},last_login_event:null,queue:f,state:f,resident_config:f,record_count:items.length,
+    // 古い成功結果で「監視中」「ログイン中」と言い続けない（定期チェックが止まっていれば止まっていると出す）
+    const lastTs=[state.lastRunAt,state.lastAttemptAt].map(x=>Date.parse(x||'')).filter(Number.isFinite);
+    const last=lastTs.length?Math.max(...lastTs):null;
+    const stale=last!==null&&now()-last>staleMs&&!runCheck?.running;
+    return {mode:mockMode?'mock':'live',health:mockMode?'mock':runCheck?.running?'running':stale?'stale':anyOk?'running':last!==null?'stale':'unknown',
+      login:mockMode||stale?'unknown':slack.state==='login-required'?'logged_out':slack.state==='ok'?'logged_in':'unknown',login_source:mockMode?'mock':null,
+      last_check:last!==null?new Date(last).toISOString():null,monitor:{},last_login_event:null,queue:f,state:f,resident_config:f,record_count:items.length,
       resident_watch_channels:null,site_watch_channels:[],judge:{...LOCAL_JUDGE},
       collecting:!!runCheck?.running,hub}; }
   async function route(path, opts) {

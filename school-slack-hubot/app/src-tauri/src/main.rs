@@ -14,6 +14,8 @@ use std::time::Duration;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
+mod updater;
+
 const SERVICE: &str = "MagnetHub";
 const ACCOUNT: &str = "data-key";
 
@@ -346,143 +348,182 @@ fn collect_progress(webview: tauri::Webview, state: State<'_, Pending>, source: 
 fn main() {
     tauri::Builder::default()
         .manage(Pending::default())
+        .manage(UpdateDl::default())
+        .setup(|app| {
+            // 旧版の退避・一時ファイルの掃除（前回の更新で消せなかった分）
+            let root = std::env::current_exe().ok().and_then(|e| updater::app_root_of(&e));
+            updater::cleanup_leftovers(root.as_deref(), &std::env::temp_dir());
+            // 定期チェックの心拍: 窓が隠れて WebView のタイマーが止まっても 30 秒ごとに画面側を起こす
+            let h = app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let _ = h.emit_to("main", "mh-heartbeat", ());
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             vault_kind, vault_load, vault_save, vault_destroy, open_external,
             open_login_window, collect_source, collect_result, collect_progress,
-            apply_app_update, download_update_zip
+            apply_app_update, download_update_zip, download_update_file, open_update_settings
         ])
         .run(tauri::generate_context!())
         .expect("MagnetHub 起動失敗");
 }
 
-// ---------- アプリ単体自動更新（macOS）: 署名・ハッシュ検証済み zip を受け取り .app を入れ替えて再起動 ----------
-// 検証（Ed25519 署名＋SHA-256）は画面側（src/app-updater.js）が済ませたものだけがここに来る。
-// コマンド実行・再ダウンロードは不要。失敗時は現行版をそのまま残す（入れ替え前なら無傷、途中なら戻す）。
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut table = [255u8; 256];
-    for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().enumerate() {
-        table[*c as usize] = i as u8;
-    }
-    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if bytes.len() % 4 != 0 { return None; }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        let mut vals = [0u8; 4];
-        let mut pad = 0;
-        for (i, b) in chunk.iter().enumerate() {
-            if *b == b'=' { pad += 1; } else {
-                if pad > 0 || table[*b as usize] == 255 { return None; }
-                vals[i] = table[*b as usize];
-            }
-        }
-        if pad > 2 { return None; }
-        let n = ((vals[0] as u32) << 18) | ((vals[1] as u32) << 12) | ((vals[2] as u32) << 6) | vals[3] as u32;
-        out.push((n >> 16) as u8);
-        if pad < 2 { out.push((n >> 8) as u8); }
-        if pad < 1 { out.push(n as u8); }
-    }
-    Some(out)
-}
+// ---------- アプリ単体自動更新 ----------
+// 検証（Ed25519 署名）は画面側（src/app-updater.js）。ここでは取得・SHA-256 再確認・入替・再起動。
+// 判定・入替の中身は updater.rs（std のみ、単体テストあり）。重い処理は spawn_blocking で本体スレッドを止めない。
+// エラーは "コード|理由" の固定文（個人情報なし）で返し、画面がそのまま理由を表示する。
+#[derive(Default)]
+struct UpdateDl(Mutex<Option<std::path::PathBuf>>);
 
-#[tauri::command]
-fn apply_app_update(app: tauri::AppHandle, window: WebviewWindow, zip_base64: String, version: String) -> Result<(), String> {
-    main_only(&window)?;
-    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
-        return Err("不正なバージョンです".into());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use std::path::PathBuf;
-        let zip = base64_decode(&zip_base64).ok_or("更新データが壊れています")?;
-        if zip.len() < 4 || &zip[..2] != b"PK" { return Err("更新データが壊れています".into()); }
-        let exe = std::env::current_exe().map_err(|_| "アプリの場所が分かりません".to_string())?;
-        // .../MagnetHub.app/Contents/MacOS/magnethub → .../MagnetHub.app
-        let app_root: PathBuf = exe.ancestors().nth(3).map(|p| p.to_path_buf())
-            .filter(|p| p.extension().map(|e| e == "app").unwrap_or(false))
-            .ok_or("アプリ形式で起動していないため自動更新できません")?;
-        let tmp = std::env::temp_dir().join(format!("magnethub-update-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).map_err(|_| "一時フォルダを作れません".to_string())?;
-        let zip_path = tmp.join("update.zip");
-        std::fs::write(&zip_path, &zip).map_err(|_| "更新データを置けません".to_string())?;
-        let status = Command::new("/usr/bin/ditto")
-            .args(["-x", "-k"]).arg(&zip_path).arg(&tmp)
-            .status().map_err(|_| "展開できません".to_string())?;
-        if !status.success() { return Err("展開に失敗しました".into()); }
-        let new_app = tmp.join("MagnetHub.app");
-        if !new_app.join("Contents/MacOS/magnethub").is_file() {
-            return Err("更新データにアプリが含まれていません".into());
-        }
-        // 入れ替え: 現行を退避 → 新版を置く（失敗したら戻す）→ 新版を開いて終了
-        let backup = app_root.with_extension("app.old");
-        let _ = std::fs::remove_dir_all(&backup);
-        std::fs::rename(&app_root, &backup).map_err(|_| "アプリを入れ替えられません（権限）".to_string())?;
-        let placed = Command::new("/usr/bin/ditto").arg(&new_app).arg(&app_root)
-            .status().map(|s| s.success()).unwrap_or(false);
-        if !placed || !app_root.join("Contents/MacOS/magnethub").is_file() {
-            let _ = std::fs::remove_dir_all(&app_root);
-            let _ = std::fs::rename(&backup, &app_root);
-            return Err("入れ替えに失敗したため現行版に戻しました".into());
-        }
-        let _ = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&app_root).status();
-        let _ = std::fs::remove_dir_all(&backup);
-        let _ = std::fs::remove_dir_all(&tmp);
-        Command::new("/usr/bin/open").arg(&app_root).spawn()
-            .map_err(|_| "新しいアプリを開けませんでした".to_string())?;
-        std::thread::sleep(Duration::from_millis(400));
-        app.exit(0);
-        Ok(())
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (app, zip_base64);
-        Err("このOSではアプリ単体更新に未対応です".into())
-    }
-}
-
-// ---------- 更新 zip の取得（ホスト側） ----------
-// WebView の fetch は GitHub Releases ダウンロードに CORS ヘッダが無く失敗するため、
-// curl で取得して base64 で画面へ返す。取得先は配布リポジトリのみ。検証は画面側。
-fn base64_encode(data: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
-    for chunk in data.chunks(3) {
-        let n = ((chunk[0] as u32) << 16)
-            | ((*chunk.get(1).unwrap_or(&0) as u32) << 8)
-            | (*chunk.get(2).unwrap_or(&0) as u32);
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
-#[tauri::command]
-fn download_update_zip(window: WebviewWindow, url: String) -> Result<String, String> {
-    main_only(&window)?;
-    const PREFIXES: [&str; 2] = [
-        "https://github.com/NoobChanKawaii/MagnetHub/",
-        "https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/",
-    ];
-    if !PREFIXES.iter().any(|p| url.starts_with(p)) {
-        return Err("許可されていない取得先です".into());
-    }
-    let tmp = std::env::temp_dir().join(format!("magnethub-dl-{}.zip", std::process::id()));
+fn curl_get(url: &str, out: &std::path::Path) -> Result<(), updater::UpdErr> {
     #[cfg(target_os = "windows")]
     let curl = "curl.exe";
     #[cfg(not(target_os = "windows"))]
     let curl = "/usr/bin/curl";
-    let status = Command::new(curl)
-        .args(["-fsSL", "--max-time", "180", "--max-filesize", "104857600", "-o"])
-        .arg(&tmp).arg(&url)
-        .status().map_err(|_| "更新データを取得できません".to_string())?;
-    if !status.success() {
+    let ok = Command::new(curl)
+        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2",
+               "--connect-timeout", "20", "--max-time", "180", "--max-filesize", "104857600", "-o"])
+        .arg(out).arg(url)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map(|s| s.success()).unwrap_or(false);
+    if !ok { let _ = std::fs::remove_file(out); return Err(updater::UpdErr::new("download", "更新データを取得できませんでした（通信を確認してください）")); }
+    let mut head = [0u8; 2];
+    let is_zip = std::fs::File::open(out).and_then(|mut f| { use std::io::Read; f.read_exact(&mut head) }).is_ok() && &head == b"PK";
+    if !is_zip { let _ = std::fs::remove_file(out); return Err(updater::UpdErr::new("bad-zip", "更新データが壊れています")); }
+    Ok(())
+}
+
+/// 更新 zip をホスト側で取得して一時ファイルに置き、SHA-256 と大きさだけを返す（大きなデータを画面へ渡さない）。
+#[tauri::command]
+async fn download_update_file(window: WebviewWindow, state: State<'_, UpdateDl>, url: String) -> Result<serde_json::Value, String> {
+    main_only(&window)?;
+    if !updater::url_allowed(&url) { return Err(updater::UpdErr::new("zip-url", "許可されていない取得先です").wire()); }
+    let path = std::env::temp_dir().join(format!("magnethub-dl-{}.zip", std::process::id()));
+    let p2 = path.clone();
+    let (sha, size) = tauri::async_runtime::spawn_blocking(move || -> Result<(String, u64), updater::UpdErr> {
+        curl_get(&url, &p2)?;
+        let size = std::fs::metadata(&p2).map(|m| m.len()).unwrap_or(0);
+        let sha = updater::sha256_file(&p2).map_err(|_| updater::UpdErr::new("download", "更新データを読めません"))?;
+        Ok((sha, size))
+    }).await.map_err(|_| updater::UpdErr::new("download", "更新データを取得できませんでした").wire())?.map_err(|e| e.wire())?;
+    *state.0.lock().unwrap() = Some(path);
+    Ok(serde_json::json!({ "sha256": sha, "size": size }))
+}
+
+/// 旧方式（v31 の画面が使う）: zip を base64 で返す。v32 の画面は download_update_file を使う。
+#[tauri::command]
+async fn download_update_zip(window: WebviewWindow, url: String) -> Result<String, String> {
+    main_only(&window)?;
+    if !updater::url_allowed(&url) { return Err(updater::UpdErr::new("zip-url", "許可されていない取得先です").wire()); }
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, updater::UpdErr> {
+        let tmp = std::env::temp_dir().join(format!("magnethub-dl-b64-{}.zip", std::process::id()));
+        curl_get(&url, &tmp)?;
+        let data = std::fs::read(&tmp).map_err(|_| updater::UpdErr::new("download", "更新データを読めません"));
         let _ = std::fs::remove_file(&tmp);
-        return Err("更新データの取得に失敗しました".into());
+        Ok(updater::base64_encode(&data?))
+    }).await.map_err(|_| updater::UpdErr::new("download", "更新データを取得できませんでした").wire())?.map_err(|e| e.wire())
+}
+
+/// macOS の「アプリの管理」設定を開く（入替が EPERM で拒否されたときの案内ボタン用）
+#[tauri::command]
+fn open_update_settings(window: WebviewWindow) -> Result<(), String> {
+    main_only(&window)?;
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")
+            .spawn().map(|_| ()).map_err(|_| "設定を開けませんでした".to_string())
     }
-    let data = std::fs::read(&tmp).map_err(|_| "更新データを読めません".to_string())?;
-    let _ = std::fs::remove_file(&tmp);
-    if data.len() < 4 || &data[..2] != b"PK" { return Err("更新データが壊れています".into()); }
-    Ok(base64_encode(&data))
+    #[cfg(not(target_os = "macos"))]
+    { Err("このOSでは不要です".into()) }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_mac(zip: Option<Vec<u8>>, file: Option<std::path::PathBuf>, expected: Option<String>) -> Result<std::path::PathBuf, updater::UpdErr> {
+    use updater::UpdErr;
+    let exe = std::env::current_exe().map_err(|_| UpdErr::new("location", "アプリの場所が分かりません"))?;
+    let app_root = updater::app_root_of(&exe).ok_or(UpdErr::new("location", "アプリ形式（MagnetHub.app）で起動していないため自動更新できません"))?;
+    let work = std::env::temp_dir().join(format!("magnethub-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|e| updater::classify(&e))?;
+    let zip_path = work.join("update.zip");
+    match (zip, file) {
+        (Some(bytes), _) => {
+            if bytes.len() < 4 || &bytes[..2] != b"PK" { return Err(UpdErr::new("bad-zip", "更新データが壊れています")); }
+            std::fs::write(&zip_path, &bytes).map_err(|e| updater::classify(&e))?;
+        }
+        (None, Some(f)) => { std::fs::rename(&f, &zip_path).or_else(|_| std::fs::copy(&f, &zip_path).map(|_| ())).map_err(|e| updater::classify(&e))?; }
+        (None, None) => return Err(UpdErr::new("download", "更新データがありません")),
+    }
+    if let Some(want) = expected {
+        let got = updater::sha256_file(&zip_path).map_err(|_| UpdErr::new("sha256", "更新データを読めません"))?;
+        if got != want { return Err(UpdErr::new("sha256", "更新データが署名と一致しません（取得し直します）")); }
+    }
+    let ok = Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(&zip_path).arg(&work)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().map(|s| s.success()).unwrap_or(false);
+    if !ok { return Err(UpdErr::new("unzip", "更新データを展開できませんでした")); }
+    let new_app = work.join(updater::APP_NAME);
+    let _ = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&new_app).status();
+    let place = |a: &std::path::Path, b: &std::path::Path| -> std::io::Result<()> {
+        // 同じボリュームなら一瞬で置ける rename、だめなら ditto で複製（属性・実行権を保つ）
+        if std::fs::rename(a, b).is_ok() { return Ok(()); }
+        let ok = Command::new("/usr/bin/ditto").arg(a).arg(b).status().map(|s| s.success()).unwrap_or(false);
+        if ok { Ok(()) } else { Err(std::io::Error::new(std::io::ErrorKind::Other, "ditto")) }
+    };
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let target = updater::install_target(&app_root, updater::dir_writable(std::path::Path::new("/Applications")), home.as_deref());
+    let r = updater::swap_bundle(&new_app, &target, &place);
+    // 今の場所に書けない（読み取り専用・権限）なら「アプリケーション」へ置いて、そちらを開く
+    let target = match r {
+        Ok(()) => target,
+        Err(e) if (e.code == "readonly" || e.code == "permission") && !target.starts_with("/Applications") => {
+            let alt = std::path::Path::new("/Applications").join(updater::APP_NAME);
+            let alt = if updater::dir_writable(std::path::Path::new("/Applications")) { alt }
+                else { home.ok_or(e.clone())?.join("Applications").join(updater::APP_NAME) };
+            updater::swap_bundle(&new_app, &alt, &place)?;
+            alt
+        }
+        Err(e) => { let _ = std::fs::remove_dir_all(&work); return Err(e); }
+    };
+    let _ = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&target).status();
+    let _ = std::fs::remove_dir_all(&work);
+    Ok(target)
+}
+
+/// 検証済みの新版で .app を入れ替え、終了を待って新版を開き直す（macOS）。
+/// 取得済みファイル（download_update_file）を使う場合は sha256 必須。旧方式の zipBase64 も受け付ける。
+#[tauri::command]
+async fn apply_app_update(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, UpdateDl>,
+                          version: String, sha256: Option<String>, zip_base64: Option<String>) -> Result<(), String> {
+    main_only(&window)?;
+    if !updater::version_ok(&version) { return Err(updater::UpdErr::new("version", "不正なバージョンです").wire()); }
+    if let Some(s) = &sha256 { if !updater::sha_ok(s) { return Err(updater::UpdErr::new("sha256", "不正なハッシュです").wire()); } }
+    #[cfg(target_os = "macos")]
+    {
+        let zip = match zip_base64.filter(|s| !s.is_empty()) {
+            Some(b) => Some(updater::base64_decode(&b).ok_or(updater::UpdErr::new("bad-zip", "更新データが壊れています").wire())?),
+            None => None,
+        };
+        let file = if zip.is_none() {
+            if sha256.is_none() { return Err(updater::UpdErr::new("sha256", "ハッシュの指定がありません").wire()); }
+            state.0.lock().unwrap().take()
+        } else { None };
+        let target = tauri::async_runtime::spawn_blocking(move || apply_mac(zip, file, sha256)).await
+            .map_err(|_| updater::UpdErr::new("swap", "入れ替え処理が中断しました").wire())?.map_err(|e| e.wire())?;
+        // 待機役: この MagnetHub の終了を待ってから新版を開く（実行中に open しても旧プロセスが前に出るだけのため）
+        let pid = std::process::id().to_string();
+        Command::new("/bin/sh").args(["-c", updater::RELAUNCH_SH, "magnethub-relaunch", &pid]).arg(&target)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .spawn().map_err(|_| updater::UpdErr::new("relaunch", "新しい版は入りましたが自動で開けませんでした。MagnetHub を開き直してください").wire())?;
+        let app2 = app.clone();
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(300)); app2.exit(0); });
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, state, zip_base64, sha256);
+        Err(updater::UpdErr::new("unsupported", "このOSではアプリ単体更新に未対応です").wire())
+    }
 }

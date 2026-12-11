@@ -18,6 +18,22 @@ for (const f of readdirSync(dst)) {
   const p = join(dst, f);
   writeFileSync(p, readFileSync(p, 'utf8').replace(/"\/(?=[A-Za-z])/g, '"./').replace(/'\/(?=[A-Za-z])/g, "'./").replaceAll('url(/', 'url(./'));
 }
+// 背景画像（バイナリ）は公開リポジトリへの同期で落ちるため、テキスト（www-images.json: base64＋SHA-256）から復元する。
+// これが無いと CI でビルドした .app に画像が入らない（v31 の配布物で実際に欠落）。
+{
+  const imgJson = join(here, '../www-images.json');
+  if (existsSync(imgJson)) {
+    const { createHash } = await import('node:crypto');
+    for (const [name, { sha256, base64 }] of Object.entries(JSON.parse(readFileSync(imgJson, 'utf8')))) {
+      if (!/^nature-\d+\.jpg$/.test(name)) throw new Error('www-images.json に想定外の名前: ' + name);
+      const p = join(dst, name);
+      if (existsSync(p)) continue;
+      const buf = Buffer.from(base64, 'base64');
+      if (createHash('sha256').update(buf).digest('hex') !== sha256) throw new Error('www-images.json の画像が壊れています: ' + name);
+      writeFileSync(p, buf);
+    }
+  }
+}
 // 端末内処理（src/）を同梱し、app.js の前に初期化（鍵→暗号化ストア→local-api）を挟む。見た目は変えない。
 cpSync(join(here, '../src'), join(dst, 'src'), { recursive: true });
 const indexPath = join(dst, 'index.html');

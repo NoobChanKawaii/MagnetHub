@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri がアプリの Info.plist に併合する。窓が隠れていても App Nap で定期チェック（60秒周期）が止まらないようにする -->
+<plist version="1.0">
+<dict>
+  <key>NSAppSleepDisabled</key>
+  <true/>
+</dict>
+</plist>

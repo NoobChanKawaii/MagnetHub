@@ -5,7 +5,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "vault_kind", "vault_load", "vault_save", "vault_destroy", "open_external",
-            "open_login_window", "collect_source", "collect_result", "collect_progress", "apply_app_update", "download_update_zip",
+            "open_login_window", "collect_source", "collect_result", "collect_progress", "apply_app_update", "download_update_zip", "download_update_file", "open_update_settings",
         ]),
     ))
     .expect("tauri-build に失敗しました");

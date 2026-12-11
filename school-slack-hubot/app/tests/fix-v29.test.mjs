@@ -61,6 +61,6 @@ test('v29 結線: 起動時に自動適用・コマンド案内なし・CSP・Ru
   assert.match(read('../src-tauri/src/main.rs'), /fn apply_app_update/);
   assert.match(read('../src-tauri/build.rs'), /apply_app_update/);
   assert.match(read('../src-tauri/capabilities/default.json'), /allow-apply-app-update/);
-  assert.equal(read('../../version.txt').trim(), '31');
-  assert.match(read('../src/update-keys.js'), /APP_VERSION = '31'/);
+  assert.match(read('../../version.txt').trim(), /^(3[1-9]|[4-9]\d)$/); // 下限のみ（一致は fix-v32 で検査）
+  assert.match(read('../src/update-keys.js'), /APP_VERSION = '(3[1-9]|[4-9]\d)'/);
 });

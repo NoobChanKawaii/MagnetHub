@@ -41,7 +41,8 @@ test('v31 ホスト取得を優先し、fetch失敗（CORS相当）でも適用�
   };
   const r = await checkAndApplyAppUpdate({ fetchFn, invoke, currentVersion: '30', manifestUrl: 'https://example.com/manifest.json' });
   assert.equal(r.status, 'applying');
-  assert.deepEqual(calls, ['download_update_zip', 'apply_app_update']);
+  // v32: ファイル取得（download_update_file）を先に試し、無い/空なら v31 方式の base64 取得へ落ちる
+  assert.deepEqual(calls, ['download_update_file', 'download_update_zip', 'apply_app_update']);
   // ホスト取得も fetch も失敗したら error を返す（表示側で失敗を出す）
   const r2 = await checkAndApplyAppUpdate({
     fetchFn, currentVersion: '30', manifestUrl: 'https://example.com/manifest.json',
@@ -56,8 +57,8 @@ test('v31 結線: Rust取得コマンド・失敗表示・raw URL・版数', () 
   assert.match(read('../src-tauri/build.rs'), /download_update_zip/);
   assert.match(read('../src-tauri/capabilities/default.json'), /allow-download-update-zip/);
   assert.match(read('../src/boot-web.js'), /更新に失敗しました/);
-  assert.match(read('../../sign-manifest.mjs'), /raw\.githubusercontent\.com\/NoobChanKawaii\/MagnetHub\/main\/release\/MagnetHub\.app\.zip/);
-  assert.match(read('../../publish/docs/mac-app-workflow.yml.txt'), /release\/MagnetHub\.app\.zip/);
-  assert.equal(read('../../version.txt').trim(), '31');
-  assert.match(read('../src/update-keys.js'), /APP_VERSION = '31'/);
+  assert.match(read('../../sign-manifest.mjs'), /raw\.githubusercontent\.com\/NoobChanKawaii\/MagnetHub\/main\/release\//); // v32 で版ごとのパスへ
+  assert.match(read('../../publish/docs/mac-app-workflow.yml.txt'), /release\/v\$\{?V\}?\/MagnetHub\.app\.zip|release\/MagnetHub\.app\.zip/);
+  assert.match(read('../../version.txt').trim(), /^(3[1-9]|[4-9]\d)$/); // 下限のみ（一致は fix-v32 で検査）
+  assert.match(read('../src/update-keys.js'), /APP_VERSION = '(3[1-9]|[4-9]\d)'/);
 });

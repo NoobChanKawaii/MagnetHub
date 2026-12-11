@@ -132,12 +132,46 @@ async function fetchWithTimeout(fetchFn, url, opts, ms) {
   try { return await fetchFn(url, { ...opts, ...(ctl ? { signal: ctl.signal } : {}) }); }
   finally { if (timer) clearTimeout(timer); }
 }
+function withTimeout(p, ms, code) {
+  let t;
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(updErr(code, '時間切れ')), ms); })]).finally(() => clearTimeout(t));
+}
+function updErr(code, message) { const e = new Error(code); e.code = code; e.userMessage = message; return e; }
+
+/** 失敗理由（固定文）。Rust は "コード|理由" で返す。理由の文はアプリ同梱の固定文だけなので画面に出してよい。 */
+export const UPDATE_REASON_TEXT = {
+  network: '更新情報を取得できませんでした（通信を確認してください）',
+  signature: '更新情報の署名を確認できませんでした',
+  'zip-url': '更新データの取得先が許可されていません',
+  sha256: '更新データが署名と一致しませんでした',
+  download: '更新データを取得できませんでした（通信を確認してください）',
+  timeout: '更新が時間内に終わりませんでした',
+  unsupported: 'このOSではアプリ単体更新に未対応です',
+  'app-management': 'macOSの「アプリの管理」でMagnetHubが許可されていないため入れ替えできません。システム設定 → プライバシーとセキュリティ → アプリの管理 で MagnetHub をオンにしてから、アプリを開き直してください',
+};
+const CODE_RE = /^[a-z0-9-]{1,24}$/;
+/** invoke の失敗（文字列 "code|理由" 等）→ {reason, message}。想定外の文は出さない。 */
+export function describeUpdateError(e) {
+  if (e && typeof e === 'object' && typeof e.code === 'string' && CODE_RE.test(e.code)) {
+    return { reason: e.code, message: UPDATE_REASON_TEXT[e.code] ?? e.userMessage ?? '更新に失敗しました' };
+  }
+  if (typeof e === 'string') {
+    const m = /^([a-z0-9-]{1,24})\|([^<>\n]{1,200})$/.exec(e);
+    if (m) return { reason: m[1], message: m[2] };
+    // v31 以前の Rust の固定文（コードなし）
+    if (/^[^<>\n]{1,80}$/.test(e) && /[ぁ-んァ-ン一-龥]/.test(e)) return { reason: 'host', message: e };
+    return { reason: 'host', message: '更新に失敗しました' };
+  }
+  const name = e?.name === 'AbortError' ? 'timeout' : e?.name === 'TypeError' ? 'network' : 'error';
+  return { reason: name, message: UPDATE_REASON_TEXT[name] ?? '更新に失敗しました' };
+}
 
 /**
- * 起動時チェック→適用。戻り値 {status: 'up-to-date'|'applying'|'unsupported'|'error', version?, reason?}
- * 'applying' の後はホストが .app を入れ替えて再起動する（この画面は終了する）。
- * zip 取得はホスト（Rust: download_update_zip）経由を優先する。WebView の fetch は
- * GitHub Releases のダウンロードに CORS ヘッダが無く必ず失敗するため（v29→v30 で実際に発生）。
+ * 起動時チェック→適用。戻り値 {status: 'up-to-date'|'applying'|'unsupported'|'error', version?, reason?, message?}
+ * 'applying' の後はホストが .app を入れ替え、この MagnetHub の終了を待って新版を開く（この画面は終了する）。
+ * 取得はホスト（Rust: download_update_file）を優先し、SHA-256 だけを受け取って署名済みの値と照合する
+ * （WebView fetch は GitHub Releases に CORS ヘッダが無く失敗し、大きな base64 を画面⇔ホストで往復させないため）。
+ * ホスト取得が無い/失敗した場合は旧方式（download_update_zip → fetch）へ順に落とす。
  */
 export async function checkAndApplyAppUpdate({
   fetchFn = globalThis.fetch?.bind(globalThis),
@@ -146,27 +180,47 @@ export async function checkAndApplyAppUpdate({
   manifestUrl = DEFAULT_MANIFEST_URL,
   keys = UPDATE_PUBLIC_KEYS,
   onStatus = () => {},
+  timeouts = {},
 } = {}) {
+  const T = { manifest: 30000, download: 240000, apply: 180000, ...timeouts };
   let foundVersion;
+  const fail = (e) => ({ status: 'error', ...describeUpdateError(e), ...(foundVersion ? { version: foundVersion } : {}) });
   try {
     if (typeof fetchFn !== 'function') return { status: 'unsupported' };
-    const m = await (await fetchWithTimeout(fetchFn, manifestUrl, { credentials: 'omit', cache: 'no-store' }, 30000)).json();
-    if (!(await verifyManifest(m, keys))) return { status: 'error', reason: 'signature' };
+    let m;
+    try { m = await (await fetchWithTimeout(fetchFn, manifestUrl, { credentials: 'omit', cache: 'no-store' }, T.manifest)).json(); }
+    catch (e) { return fail(e?.name === 'AbortError' ? updErr('timeout') : updErr('network')); }
+    if (!(await verifyManifest(m, keys))) return { status: 'error', reason: 'signature', message: UPDATE_REASON_TEXT.signature };
     if (!versionGt(m.version, currentVersion)) return { status: 'up-to-date', version: currentVersion };
     if (typeof invoke !== 'function') return { status: 'unsupported', version: m.version };
-    if (!zipUrlAllowed(m.zip_url)) return { status: 'error', reason: 'zip-url', version: m.version };
+    if (!zipUrlAllowed(m.zip_url)) return { status: 'error', reason: 'zip-url', message: UPDATE_REASON_TEXT['zip-url'], version: m.version };
     foundVersion = m.version;
     onStatus(m.version);
+    // 1) ホスト取得（ファイルのまま。SHA-256 だけ受け取る）。取得の失敗だけ旧方式へ落とし、
+    //    入替段階の失敗（アプリの管理・権限など）は旧方式でも同じなので理由をそのまま返す。
+    let d = null, hostErr = null;
+    try { d = await withTimeout(invoke('download_update_file', { url: m.zip_url }), T.download, 'timeout'); }
+    catch (e) { hostErr = e; }
+    if (d) {
+      if (d.sha256 !== m.sha256) return fail(updErr('sha256'));
+      try { await withTimeout(invoke('apply_app_update', { version: m.version, sha256: m.sha256 }), T.apply, 'timeout'); }
+      catch (e) { return fail(e); }
+      return { status: 'applying', version: m.version };
+    }
+    // 2) 旧方式: base64（v31 のホスト） → 3) WebView fetch（raw URL なら CORS 可）
     let buf = null;
     try {
-      const b64 = await invoke('download_update_zip', { url: m.zip_url });
+      const b64 = await withTimeout(invoke('download_update_zip', { url: m.zip_url }), T.download, 'timeout');
       if (typeof b64 === 'string' && b64.length > 0) buf = base64DecodeToBuffer(b64);
-    } catch { /* ホスト取得に失敗したら fetch へ（raw URL なら CORS 可） */ }
-    if (!buf) buf = await (await fetchWithTimeout(fetchFn, m.zip_url, { credentials: 'omit' }, 120000)).arrayBuffer();
-    if ((await sha256Hex(buf)) !== m.sha256) return { status: 'error', reason: 'sha256', version: m.version };
-    await invoke('apply_app_update', { zipBase64: base64Encode(buf), version: m.version });
+    } catch { /* fetch へ */ }
+    if (!buf) {
+      try { buf = await (await fetchWithTimeout(fetchFn, m.zip_url, { credentials: 'omit' }, T.download)).arrayBuffer(); }
+      catch (e) { return fail(hostErr ?? updErr('download')); }
+    }
+    if ((await sha256Hex(buf)) !== m.sha256) return fail(updErr('sha256'));
+    await withTimeout(invoke('apply_app_update', { zipBase64: base64Encode(buf), version: m.version, sha256: m.sha256 }), T.apply, 'timeout');
     return { status: 'applying', version: m.version };
   } catch (e) {
-    return { status: 'error', reason: e?.name ?? 'Error', ...(foundVersion ? { version: foundVersion } : {}) };
+    return fail(e);
   }
 }

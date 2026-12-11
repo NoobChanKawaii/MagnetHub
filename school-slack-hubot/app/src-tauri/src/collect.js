@@ -46,25 +46,65 @@
     return loc.hostname === 'accounts.google.com' || /signin|sign_in|login/.test(p);
   }
 
-  async function gmail(env) {
-    // 未読フィード（公式・読み取り専用）
-    var r = await env.fetch('/mail/u/0/feed/atom', { credentials: 'include' });
+  // --- Gmail 未読フィード（Atom）を文字列のまま読む ---
+  // DOMParser は使わない: Gmail は Trusted Types を強制しており、TT 対応の WebKit（Safari 26 系）では
+  // parseFromString(文字列) が TypeError になる（v32 で特定した exception:gmail:TypeError の真因の1つ）。
+  function xmlText(s) {
+    s = String(s || '');
+    var cd = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(s);
+    if (cd) return cd[1];
+    return s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, function (m, e) {
+      var l = e.toLowerCase();
+      if (l === 'amp') return '&'; if (l === 'lt') return '<'; if (l === 'gt') return '>';
+      if (l === 'quot') return '"'; if (l === 'apos') return "'";
+      var n = l.charAt(1) === 'x' ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10);
+      try { return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ''; } catch (x) { return ''; }
+    });
+  }
+  function xmlTag(block, tag) {
+    var m = new RegExp('<' + tag + '(?:\\s[^>]*)?(?:/>|>([\\s\\S]*?)</' + tag + '>)', 'i').exec(block);
+    return m && m[1] != null ? xmlText(m[1]).trim() : '';
+  }
+  function parseGmailAtom(body) {
+    var blocks = String(body).match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
+    return blocks.slice(0, 100).map(function (e) {
+      var authorM = /<author[\s>][\s\S]*?<\/author>/i.exec(e), author = authorM ? authorM[0] : '';
+      var linkM = /<link\b[^>]*\bhref\s*=\s*"([^"]*)"/i.exec(e) || /<link\b[^>]*\bhref\s*=\s*'([^']*)'/i.exec(e);
+      return { id: xmlTag(e, 'id'), title: xmlTag(e, 'title'), body: xmlTag(e, 'summary'),
+        sender: author ? (xmlTag(author, 'name') || xmlTag(author, 'email')) : '',
+        created_at: xmlTag(e, 'issued') || xmlTag(e, 'modified'), url: linkM ? xmlText(linkM[1]) : '', kind: 'mail', read: false };
+    }).filter(function (it) { return it.id; });
+  }
+
+  var GMAIL_FEED = '/mail/u/0/feed/atom';
+  async function gmail(env, opt) {
+    opt = opt || {};
+    var fetchMs = opt.fetchMs != null ? opt.fetchMs : 20000;
+    // 未読フィード（公式・読み取り専用）。セッション切れだとフィードだけが accounts.google.com へ
+    // 別オリジン転送され、fetch は CORS で TypeError になる（ページ自体は Service Worker のキャッシュで開けてしまう）。
+    // TypeError は「転送か通信か」を redirect:'manual' で切り分ける（転送なら要ログイン、通信なら gmail-fetch）。
+    var r, lastErr = null;
+    for (var attempt = 0; attempt < 2 && !r; attempt++) {
+      try { r = await within(env.fetch(GMAIL_FEED, { credentials: 'include', cache: 'no-store' }), fetchMs, 'gmail-timeout'); }
+      catch (e) {
+        if (e && e.code === 'gmail-timeout') { lastErr = e; continue; }
+        if (!e || e.name !== 'TypeError') throw e;
+        lastErr = e;
+        var probe = null;
+        try { probe = await within(env.fetch(GMAIL_FEED, { credentials: 'include', cache: 'no-store', redirect: 'manual' }), fetchMs, 'gmail-timeout'); }
+        catch (e2) { probe = null; }
+        if (probe && (probe.type === 'opaqueredirect' || (probe.status >= 300 && probe.status < 400))) return { loginRequired: true };
+        if (attempt === 0) await sleep(opt.retryMs != null ? opt.retryMs : 2000);
+      }
+    }
+    if (!r) throw codeErr(lastErr && lastErr.code === 'gmail-timeout' ? 'gmail-timeout' : 'gmail-fetch');
     if (r.status === 401 || r.status === 403) return { loginRequired: true };
-    if (!r.ok) throw new Error('gmail-feed-' + r.status);
-    var body = await r.text();
+    if (!r.ok) throw codeErr('gmail-feed-' + r.status);
+    var body;
+    try { body = await r.text(); } catch (e) { throw codeErr('gmail-read'); }
     // ログイン画面（HTML）へ転送された場合はフィードではない＝要ログイン
     if (!/<feed[\s>]/.test(body)) return { loginRequired: true };
-    var x = new env.DOMParser().parseFromString(body, 'text/xml');
-    if (x.getElementsByTagName('parsererror').length) throw new Error('gmail-feed-parse');
-    var entries = Array.prototype.slice.call(x.getElementsByTagName('entry'), 0, 100);
-    var items = entries.map(function (e) {
-      function g(t, root) { var n = (root || e).getElementsByTagName(t)[0]; return n ? String(n.textContent || '') : ''; }
-      var link = e.getElementsByTagName('link')[0];
-      var author = e.getElementsByTagName('author')[0];
-      return { id: g('id'), title: g('title'), body: g('summary'), sender: author ? (g('name', author) || g('email', author)) : '',
-        created_at: g('issued') || g('modified'), url: link ? link.getAttribute('href') : '', kind: 'mail', read: false };
-    }).filter(function (it) { return it.id; });
-    return { items: items, unreadSnapshot: true };
+    return { items: parseGmailAtom(body), unreadSnapshot: true };
   }
 
   var SLACK_DOMAIN = 'n-highschool';
@@ -186,22 +226,31 @@
       if (!cursor) break;
     }
     var states = [].concat(counts.channels || [], counts.mpims || [], counts.ims || []);
-    var targets = states.filter(function (c) { return c.has_unreads || c.mention_count > 0 || c.dm_count > 0; })
-      .sort(function (a, b) { return ((b.mention_count || 0) + (b.dm_count || 0)) - ((a.mention_count || 0) + (a.dm_count || 0)); })
-      .slice(0, 12);
+    var unread = states.filter(function (c) { return c.has_unreads || c.mention_count > 0 || c.dm_count > 0; })
+      .sort(function (a, b) { return ((b.mention_count || 0) + (b.dm_count || 0)) - ((a.mention_count || 0) + (a.dm_count || 0)); });
+    var targets = unread.slice(0, 12);
+    // 13件目以降の未読チャンネルは今回読んでいない → 「今回に無い=既読」とみなしてはいけない
+    var truncated = unread.length > targets.length;
     var cache = {};
     try { cache = JSON.parse(env.localStorage.getItem('mh_user_names') || '{}') || {}; } catch (e) { cache = {}; }
+    // 時間予算: Rust 側の 90 秒で丸ごと時間切れ（0件・失敗）にならないよう、予算内で取れた分を返す
+    var t0 = Date.now(), budgetMs = opt && opt.budgetMs != null ? opt.budgetMs : 60000;
+    var lookups = 0, maxLookups = opt && opt.maxLookups != null ? opt.maxLookups : 40, partial = false;
     async function userName(id) {
       if (!id) return '';
       if (cache[id]) return cache[id];
       if (Object.keys(cache).length > 2000) cache = {};
+      // 名前引き（users.info）は1回あたり上限付き。超えた分は ID のまま（次回以降キャッシュで埋まる）
+      if (lookups >= maxLookups || Date.now() - t0 >= budgetMs) return id;
+      lookups++;
       try { var u = (await call('users.info', { user: id })).user || {}; var p = u.profile || {};
-        cache[id] = p.display_name || p.real_name || u.name || id; } catch (e) { cache[id] = id; }
+        cache[id] = p.display_name || p.real_name || u.name || id; } catch (e) { return id; } // 失敗は覚えない（次回再取得）
       return cache[id];
     }
     var items = [], histFail = null, histOk = 0;
     for (var t = 0; t < targets.length; t++) {
       var st = targets[t], conv = convs[st.id] || {};
+      if (Date.now() - t0 >= budgetMs) { partial = true; break; }
       var hist;
       // 1チャンネルの失敗（権限・削除済み等）で全体を落とさない。全滅ならその理由で失敗
       try { hist = await call('conversations.history', { channel: st.id, limit: 15 }); histOk++; }
@@ -224,7 +273,7 @@
     try { env.localStorage.setItem('mh_user_names', JSON.stringify(cache)); } catch (e) { /* 無視 */ }
     if (histFail && !histOk) throw histFail;
     // 一部チャンネルが取れなかった回は「無い=既読」とみなさない
-    return { items: items, unreadSnapshot: !histFail };
+    return { items: items, unreadSnapshot: !histFail && !partial && !truncated };
   }
 
   var NOTICE_RE = /news|notice|notification|information|oshirase|announcement/i;
@@ -271,6 +320,24 @@
     return out.filter(function (it) { if (seen[it.id]) return false; seen[it.id] = 1; return true; }).slice(0, 100);
   }
 
+  /** DOMParser が使えない時の最小の代用品（a[href] と __NEXT_DATA__ だけ。nlobbyExtract が使う範囲のみ） */
+  function htmlShim(html) {
+    html = String(html || '');
+    var anchors = [], re = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi, m;
+    while ((m = re.exec(html)) && anchors.length < 2000) {
+      var hm = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(m[1]);
+      if (!hm) continue;
+      (function (href, text) {
+        anchors.push({ href: '', textContent: text, getAttribute: function (n) { return n === 'href' ? href : null; } });
+      })(xmlText(hm[1] != null ? hm[1] : hm[2]), xmlText(m[2].replace(/<[^>]*>/g, ' ')));
+    }
+    var nd = /<script\b[^>]*\bid\s*=\s*["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
+    return {
+      querySelectorAll: function () { return anchors; },
+      getElementById: function (id) { return id === '__NEXT_DATA__' && nd ? { textContent: nd[1] } : null; },
+    };
+  }
+
   /**
    * N Lobby: 描画完了を sleep で待たない。①表示中 DOM を即抽出 ②空なら同一オリジンの一覧ページを fetch して
    * HTML から即抽出（非表示窓でも進む）③それでも空なら DOM 変化/tick で短く待つ。何も無ければ空で返す（時間切れにしない）。
@@ -291,8 +358,10 @@
         if (!r.ok) continue;
         var html = '';
         try { html = await r.text(); } catch (e) { continue; }
-        var parsed = new env.DOMParser().parseFromString(html, 'text/html');
-        items = nlobbyExtract(parsed, origin);
+        var parsed = null;
+        // Trusted Types を強制するページでは parseFromString(文字列) が TypeError になるため、文字列から直接読む予備を持つ
+        try { parsed = new env.DOMParser().parseFromString(html, 'text/html'); } catch (e) { parsed = null; }
+        items = nlobbyExtract(parsed || htmlShim(html), origin);
       }
       if (items.length) return { items: items };
     }
@@ -341,7 +410,7 @@
         if (env.location.href === loc.href || isLoginPage(env.location)) finish({ loginRequired: true });
         return;
       }
-      if (SOURCE === 'gmail' && host === 'mail.google.com') { where = 'gmail'; progress('extracting'); return finish(await gmail(env)); }
+      if (SOURCE === 'gmail' && host === 'mail.google.com') { where = 'gmail'; progress('extracting'); return finish(await gmail(env, opt)); }
       if (SOURCE === 'slack' && host === 'app.slack.com') { where = 'slack'; progress('extracting'); return finish(await slack(env, opt)); }
       if (SOURCE === 'slack' && /\.slack\.com$/.test(host)) {
         // ワークスペース直下（中継画面）: 自動遷移を待ち、進まなければブラウザ版クライアントへ1回だけ移動（閲覧のみ）
@@ -372,7 +441,7 @@
     }
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, parseGmailAtom: parseGmailAtom, htmlShim: htmlShim, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
   if (window.top !== window) return;
   // Rust 側が毎秒 eval で呼ぶ（非表示窓でタイマーが止まっても待ちを進める）。待ち解除以外の作用なし
   try { Object.defineProperty(window, '__mhTick', { value: tick, configurable: false, writable: false }); } catch (e) { /* 無視 */ }
