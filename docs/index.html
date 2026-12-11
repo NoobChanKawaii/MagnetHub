@@ -1,0 +1,139 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MagnetHub — 連絡は、要点だけでいい。</title><meta name="description" content="Slack・Gmail・N Lobbyをひとつに。要点だけが、静かに届く。N高/S高/R高向け非公式情報ハブ MagnetHub。">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}html{scroll-behavior:smooth}body{background:#04110c;color:#f2fff8;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}.nav{position:fixed;inset:0 0 auto;z-index:50;display:flex;justify-content:space-between;align-items:center;padding:18px 5vw;backdrop-filter:blur(18px);background:linear-gradient(#04110ccc,#04110c00)}
+.logo{font-weight:800;letter-spacing:.02em;font-size:20px}.logo i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(145deg,#7dffc4,#19b8ff);color:#032116;font-style:normal;margin-right:9px}
+.btn{display:inline-block;padding:14px 28px;border-radius:999px;background:#eafff3;color:#042417;font-weight:800;transition:.35s cubic-bezier(.2,1.4,.3,1)}.btn:hover{transform:scale(1.05)}.btn.ghost{background:#ffffff14;color:#fff;border:1px solid #ffffff33;backdrop-filter:blur(12px)}
+.nav .btn{padding:10px 20px;font-size:14px}
+.hero{min-height:108vh;display:grid;place-items:center;text-align:center;padding:130px 5vw 60px;position:relative;background:radial-gradient(900px 520px at 50% -5%,#1d7a52aa,transparent 65%),radial-gradient(700px 500px at 85% 70%,#0b5f7a66,transparent),linear-gradient(#04110c,#071d13)}
+.hero:before{content:"";position:absolute;inset:0;background:radial-gradient(2px 2px at 12% 22%,#bfffe0,transparent),radial-gradient(2px 2px at 82% 18%,#bfffe0,transparent),radial-gradient(1.5px 1.5px at 68% 38%,#fff,transparent),radial-gradient(1.5px 1.5px at 28% 62%,#fff,transparent),radial-gradient(2px 2px at 92% 58%,#bfffe0,transparent);opacity:.7;animation:twinkle 4s ease-in-out infinite alternate}
+@keyframes twinkle{to{opacity:.25}}
+.eyebrow{letter-spacing:.35em;font-size:12px;color:#8ff5bd;font-weight:700}
+h1{font-size:clamp(52px,10vw,128px);line-height:1.02;letter-spacing:-.04em;margin:22px 0}
+h1 .grad{background:linear-gradient(92deg,#a7ffd0,#4be3ff 55%,#c4b5fd);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:clamp(18px,2.6vw,27px);line-height:1.7;color:#cfe9da;max-width:760px;margin:0 auto 36px}
+.hero>*{position:relative;z-index:2;animation:rise 1.1s cubic-bezier(.16,1,.3,1) both}.hero>*:nth-child(2){animation-delay:.12s}.hero>*:nth-child(3){animation-delay:.24s}.hero>*:nth-child(4){animation-delay:.36s}
+@keyframes rise{from{opacity:0;transform:translateY(44px)}}
+.scrollhint{margin-top:54px;color:#8fb8a2;font-size:12px;letter-spacing:.3em;animation:bob 2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(8px)}}
+section{padding:130px 5vw;position:relative}
+.wrap{max-width:1180px;margin:auto}.kicker{color:#7dffc4;font-weight:800;letter-spacing:.28em;font-size:12px;margin-bottom:18px}
+h2{font-size:clamp(38px,6.5vw,76px);line-height:1.12;letter-spacing:-.035em;margin-bottom:24px}
+.sub{font-size:clamp(17px,2.2vw,22px);line-height:1.85;color:#b9d6c6;max-width:720px}
+.reveal{opacity:0;transform:translateY(56px);transition:1s cubic-bezier(.16,1,.3,1)}.reveal.in{opacity:1;transform:none}
+/* chaos */
+.chaos{height:520px;position:relative;margin-top:60px}
+.note{position:absolute;width:min(330px,78vw);padding:18px 20px;border-radius:20px;background:#ffffff10;border:1px solid #ffffff22;backdrop-filter:blur(14px);box-shadow:0 30px 60px #0008;transition:1.2s cubic-bezier(.16,1,.3,1)}
+.note b{display:block;margin-bottom:6px}.note span{color:#b9d6c6;font-size:14px;line-height:1.6}.tag{font-size:11px;font-weight:800;letter-spacing:.12em;padding:4px 9px;border-radius:99px;display:inline-block;margin-bottom:10px}
+.slack{background:#611f6933}.gmail{background:#ea433533}.lobby{background:#2563eb33}
+.chaos .note:nth-child(1){left:2%;top:0;transform:rotate(-5deg)}.chaos .note:nth-child(2){right:3%;top:36px;transform:rotate(4deg)}
+.chaos .note:nth-child(3){left:12%;top:190px;transform:rotate(3deg)}.chaos .note:nth-child(4){right:10%;top:230px;transform:rotate(-4deg)}
+.chaos .note:nth-child(5){left:36%;top:360px;transform:rotate(-2deg)}
+.chaos.in .note{left:50%!important;right:auto;top:170px;transform:translateX(-50%) scale(.55);opacity:0}
+.magnet{position:absolute;left:50%;top:150px;transform:translateX(-50%) scale(.6);opacity:0;transition:1s .55s cubic-bezier(.2,1.5,.3,1);text-align:center}
+.chaos.in .magnet{opacity:1;transform:translateX(-50%) scale(1)}
+.magnet .orb{width:118px;height:118px;margin:auto;border-radius:34px;display:grid;place-items:center;font-size:56px;font-weight:900;color:#032116;background:linear-gradient(145deg,#7dffc4,#19b8ff);box-shadow:0 0 90px #35e0a088}
+.magnet p{margin-top:18px;font-size:22px;font-weight:800}
+/* app mock */
+.app{margin-top:64px;border-radius:30px;padding:14px;background:linear-gradient(160deg,#ffffff2a,#ffffff08);border:1px solid #ffffff2e;box-shadow:0 60px 120px #000a;transform:perspective(1400px) rotateX(9deg) scale(.96);transition:1.2s cubic-bezier(.16,1,.3,1)}
+.app.in{transform:none}
+.screen{border-radius:20px;overflow:hidden;background:radial-gradient(800px 420px at 80% 0,#14532dcc,transparent),linear-gradient(150deg,#0a2a1c,#061a20);padding:34px}
+.screenhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:26px}.screenhead b{font-size:24px}.pill{font-size:12px;padding:7px 13px;border-radius:99px;background:#7dffc422;color:#8ff5bd;border:1px solid #7dffc444}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{background:#ffffff12;border:1px solid #ffffff20;border-radius:20px;padding:22px;backdrop-filter:blur(12px);transition:.4s}.card:hover{transform:translateY(-6px);background:#ffffff1c}
+.card small{color:#8ff5bd;font-weight:800;letter-spacing:.14em}.card h3{font-size:21px;line-height:1.45;margin:12px 0 8px}.card p{color:#b9d6c6;line-height:1.7;font-size:14px}.due{margin-top:16px;font-weight:800;color:#ffe29a}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}.kpi{text-align:center;padding:24px;border-radius:20px;background:#00000033}.kpi b{font-size:44px;display:block}.kpi span{color:#9fc3ae;font-size:13px}
+/* features */
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:60px}
+.feat{padding:34px;border-radius:28px;background:linear-gradient(160deg,#ffffff14,#ffffff05);border:1px solid #ffffff1c;transition:.45s cubic-bezier(.2,1.3,.3,1)}
+.feat:hover{transform:translateY(-10px) scale(1.015);border-color:#7dffc466}.feat .ic{font-size:38px;margin-bottom:20px}.feat h3{font-size:24px;margin-bottom:12px}.feat p{color:#b9d6c6;line-height:1.85}
+.big{font-size:clamp(44px,8vw,104px);line-height:1.08;letter-spacing:-.04em;font-weight:900;text-align:center}
+.center{text-align:center}.center .sub{margin:auto}
+.marquee{overflow:hidden;white-space:nowrap;padding:26px 0;border-block:1px solid #ffffff1a;color:#5f8a72;font-weight:800;letter-spacing:.2em}
+.marquee div{display:inline-block;animation:mq 26s linear infinite}@keyframes mq{to{transform:translateX(-50%)}}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:56px;text-align:left}
+.step{padding:30px;border-radius:26px;background:#ffffff0d;border:1px solid #ffffff1a}.step b{font-size:52px;color:#7dffc4}.step h3{margin:14px 0 10px;font-size:22px}.step p{color:#b9d6c6;line-height:1.8}
+.cta{margin:40px 5vw 90px;padding:110px 6vw;text-align:center;border-radius:44px;background:radial-gradient(700px 380px at 50% 0,#1d7a52,transparent),linear-gradient(160deg,#0b3524,#071d2a);border:1px solid #ffffff24;overflow:hidden;position:relative}
+footer{padding:44px 5vw 60px;color:#7fa28d;font-size:13px;line-height:2;display:flex;justify-content:space-between;gap:30px;flex-wrap:wrap;border-top:1px solid #ffffff14}
+@media(max-width:820px){.cards,.kpis,.grid,.steps{grid-template-columns:1fr}.chaos{height:620px}.screen{padding:22px}section{padding:90px 6vw}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}}
+</style></head><body>
+<nav class="nav"><a class="logo" href="#"><i>M</i>MagnetHub</a><a class="btn" href="https://github.com/NoobChanKawaii/MagnetHub/releases">ダウンロード</a></nav>
+
+<header class="hero"><div>
+<p class="eyebrow">SLACK × GMAIL × N LOBBY</p>
+<h1>連絡は、<br><span class="grad">要点だけでいい。</span></h1>
+<p class="lead">散らばった学校の連絡を、ひとつの場所へ。<br>大事なものだけが、静かに届く。</p>
+<p><a class="btn" href="https://github.com/NoobChanKawaii/MagnetHub/releases">無料で入手する</a> <a class="btn ghost" href="#story">見る</a></p>
+<p class="scrollhint">SCROLL ↓</p></div></header>
+
+<section id="story"><div class="wrap">
+<p class="kicker reveal">THE PROBLEM</p>
+<h2 class="reveal">連絡は、増えすぎた。</h2>
+<p class="sub reveal">メンションは多すぎて、大事な連絡は埋もれる。探す場所は3つ。読む前に、疲れてしまう。</p>
+<div class="chaos" id="chaos">
+<div class="note"><span class="tag slack">SLACK</span><b>@channel お知らせ</b><span>長い本文、添付、スレッドの続き……</span></div>
+<div class="note"><span class="tag gmail">GMAIL</span><b>提出のお願い</b><span>締切はいつ？何をすればいい？</span></div>
+<div class="note"><span class="tag lobby">N LOBBY</span><b>新しいお知らせ</b><span>未読が積み上がっていく。</span></div>
+<div class="note"><span class="tag slack">SLACK</span><b>同好会の告知</b><span>興味はある。でも今じゃない。</span></div>
+<div class="note"><span class="tag gmail">GMAIL</span><b>新しい課題</b><span>これは、いらない。</span></div>
+<div class="magnet"><div class="orb">M</div><p>全部、引き寄せる。</p></div>
+</div></div></section>
+
+<section><div class="wrap">
+<p class="kicker reveal">MAGNET HUB</p>
+<h2 class="reveal">開けば、もう<br>整理されている。</h2>
+<p class="sub reveal">3つの連絡網を自動で集めて、重複はひとつに。長い連絡は「何の連絡か・締切・やること」だけに。</p>
+<div class="app" id="app"><div class="screen">
+<div class="screenhead"><b>今日の要点</b><span class="pill">自動収集中</span></div>
+<div class="cards">
+<div class="card"><small>要対応 ・ SLACK</small><h3>レポート提出の締切</h3><p>提出先と条件を確認して、期限内に提出する。</p><p class="due">締切 12月15日</p></div>
+<div class="card"><small>確認 ・ GMAIL</small><h3>面談の予約が確定</h3><p>日時を確認して、当日そのまま参加する。</p><p class="due">12月17日 15:45</p></div>
+<div class="card"><small>参考 ・ N LOBBY</small><h3>行事の参加募集</h3><p>興味があれば申し込む。急ぎではない。</p><p class="due">募集は今週末まで</p></div>
+</div>
+<div class="kpis"><div class="kpi"><b data-count="3">0</b><span>連絡網をひとつに</span></div><div class="kpi"><b data-count="1">0</b><span>行で要点だけ</span></div><div class="kpi"><b data-count="15">0</b><span>分ごとに自動チェック</span></div></div>
+</div></div></div></section>
+
+<div class="marquee"><div>要点だけ　・　締切を見逃さない　・　3つをひとつに　・　フィルター自由自在　・　自動更新　・　要点だけ　・　締切を見逃さない　・　3つをひとつに　・　フィルター自由自在　・　自動更新　・　</div></div>
+
+<section><div class="wrap">
+<p class="kicker reveal">WHY IT FEELS DIFFERENT</p>
+<h2 class="reveal">欲しい連絡だけ、<br>あなたの前に。</h2>
+<div class="grid">
+<div class="feat reveal"><div class="ic">🧲</div><h3>フィルターで選ぶ</h3><p>締切・面談・同好会。ブロックを組み合わせて、拾う連絡を自分で決める。気分で切り替えも。</p></div>
+<div class="feat reveal"><div class="ic">✂️</div><h3>一行に圧縮</h3><p>長い連絡も、何の連絡か・締切・やることだけ。読む前に、もう分かる。</p></div>
+<div class="feat reveal"><div class="ic">🗂️</div><h3>重複はひとつに</h3><p>SlackにもGmailにも来た同じ連絡は、名寄せして1件だけ表示。二度読む手間がない。</p></div>
+<div class="feat reveal"><div class="ic">⏰</div><h3>締切を先回り</h3><p>期限のある連絡は自動で上へ。過ぎたものは参考へ下がるから、今やることだけが残る。</p></div>
+<div class="feat reveal"><div class="ic">💬</div><h3>コンシェルジュ</h3><p>「同好会の告知は拾って」——言葉で伝えるだけで、フィルターを整えてくれる。</p></div>
+<div class="feat reveal"><div class="ic">🔄</div><h3>自動で新しく</h3><p>起動するたび自動で最新版に。再ダウンロードは、もういらない。</p></div>
+<div class="feat reveal"><div class="ic">🎛️</div><h3>プロファイル切替</h3><p>授業の日、同好会の日、休みの日。気分と予定で、拾う連絡をワンタップ切替。</p></div>
+<div class="feat reveal"><div class="ic">✅</div><h3>一括既読</h3><p>溜まった未読はボタンひとつで全部消える。数字に追われる感覚から解放される。</p></div>
+<div class="feat reveal"><div class="ic">🔗</div><h3>元の投稿へ一瞬</h3><p>気になった連絡をタップすれば、Slackの元の投稿へそのままジャンプ。</p></div>
+</div></div></section>
+
+<section class="center"><div class="wrap">
+<p class="big reveal">通知に、<br>追われない毎日へ。</p>
+<p class="sub reveal" style="margin-top:30px">ログインは一度だけ。あとは開くだけで、今日やることが分かる。</p>
+<div class="steps">
+<div class="step reveal"><b>1</b><h3>ダウンロード</h3><p>Releasesからzipを入手して解凍。ダブルクリックでアプリができる。</p></div>
+<div class="step reveal"><b>2</b><h3>Googleでログイン</h3><p>学校アカウントで一度だけ。次からは開くだけで自動収集が始まる。</p></div>
+<div class="step reveal"><b>3</b><h3>要点だけ見る</h3><p>Slack・Gmail・N Lobbyが自動で集まり、大事な順に並ぶ。</p></div>
+</div></div></section>
+
+<div class="cta reveal">
+<p class="eyebrow">MAGNET HUB</p>
+<h2 style="margin-top:20px">連絡は、要点だけでいい。</h2>
+<p class="sub" style="margin:0 auto 38px">無料。Windows / Mac 対応。Android版も開発中。</p>
+<a class="btn" href="https://github.com/NoobChanKawaii/MagnetHub/releases" style="font-size:18px;padding:18px 40px">今すぐ入手する</a>
+</div>
+
+<footer><div>MagnetHub — N高/S高/R高向け非公式情報ハブ<br>学校公式アプリではありません。</div>
+<div><a href="https://github.com/NoobChanKawaii/MagnetHub">GitHub</a>　<a href="https://github.com/NoobChanKawaii/MagnetHub/releases">Releases</a>　<a href="https://github.com/NoobChanKawaii/MagnetHub/blob/main/PRIVACY.md">プライバシー</a>　<a href="https://github.com/NoobChanKawaii/MagnetHub/blob/main/SAFETY.md">安全性</a></div></footer>
+
+<script>
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.22});
+document.querySelectorAll('.reveal,#chaos,#app').forEach(el=>io.observe(el));
+const cio=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;cio.unobserve(e.target);
+document.querySelectorAll('[data-count]').forEach(el=>{const t=+el.dataset.count;let n=0;const iv=setInterval(()=>{n++;el.textContent=n;if(n>=t)clearInterval(iv)},t?260:0);if(!t)el.textContent=0})}),{threshold:.4});
+cio.observe(document.querySelector('.kpis'));
+addEventListener('scroll',()=>{const y=scrollY;document.querySelector('.hero').style.backgroundPosition=`50% ${y*.25}px`},{passive:true});
+</script></body></html>
