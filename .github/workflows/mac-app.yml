@@ -1,47 +1,42 @@
 name: mac-app
+# Mac用アプリ（universal: Apple Silicon + Intel）のビルドと配布。
+# 利用者は MagnetHub.app.zip を解凍して「アプリケーション」へ入れて開くだけ。
+# 以後の更新はアプリ単体（起動時に署名・ハッシュ検証して自動入替＋再起動）。コマンド不要。
+# push では走らせない（アセットが変わると署名済み manifest のハッシュと合わなくなるため手動実行のみ）。
 on:
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  build:
+  build-mac-app:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 20
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install deps
-        working-directory: school-slack-hubot/app
-        run: npm install
-      - name: Build Tauri app (no updater signing)
-        working-directory: school-slack-hubot/app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ''
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
-        run: |
-          python3 - <<'PY'
-          import json, pathlib
-          p = pathlib.Path('src-tauri/tauri.conf.json')
-          c = json.loads(p.read_text())
-          c.setdefault('bundle', {})['createUpdaterArtifacts'] = False
-          c.setdefault('plugins', {}).pop('updater', None)
-          p.write_text(json.dumps(c, indent=2))
-          print('updater disabled for mac build')
-          PY
-          npx tauri build --bundles app
-      - name: Zip app
-        run: |
-          APP=$(find school-slack-hubot/app/src-tauri/target/release/bundle -name '*.app' | head -1)
-          echo "APP=$APP"
-          ls -la "$APP"
-          cp -R "$APP" MagnetHub.app
-          xattr -cr MagnetHub.app || true
-          zip -r MagnetHub.app.zip MagnetHub.app
-          ls -lh MagnetHub.app.zip
-      - name: Attach to Release v29
-        uses: softprops/action-gh-release@v2
         with:
-          tag_name: v29
-          files: MagnetHub.app.zip
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build MagnetHub.app (universal)
+        working-directory: school-slack-hubot/app
+        run: |
+          npm ci
+          npm run sync-www
+          npm run tauri build -- --target universal-apple-darwin --bundles app
+      - name: Zip app (ditto, structure preserved)
+        run: |
+          APP="school-slack-hubot/app/src-tauri/target/universal-apple-darwin/release/bundle/macos/MagnetHub.app"
+          test -f "$APP/Contents/MacOS/magnethub"
+          ditto -c -k --keepParent "$APP" MagnetHub.app.zip
+          shasum -a 256 MagnetHub.app.zip > MagnetHub.app.zip.sha256
+          cat MagnetHub.app.zip.sha256
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(tr -d ' \n' < version.txt)"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "MagnetHub $TAG" \
+              --notes "Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
+          gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber
