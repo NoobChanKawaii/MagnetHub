@@ -1,0 +1,71 @@
+name: release-zip
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (for example v1.0.1). Leave empty to use the current ref name."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: release
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [ -z "$tag" ]; then
+            echo "Release tag is empty." >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+
+      - name: Build extension zip
+        shell: bash
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          zip_name="MagnetHub-${TAG}.zip"
+          # Chrome ウェブストア提出用: ルートに manifest.json が来るよう中身だけを zip する
+          zip -r "dist/${zip_name}" \
+            manifest.json \
+            background.js \
+            content.js \
+            popup.html \
+            popup.js \
+            popup.css \
+            icons \
+            -x "*.DS_Store"
+          ls -lh dist
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagnetHub-${{ steps.release.outputs.tag }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Attach zip to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          files: dist/*.zip
+          fail_on_unmatched_files: true
