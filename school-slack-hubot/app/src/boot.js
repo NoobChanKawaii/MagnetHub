@@ -1,0 +1,204 @@
+// UI 起動時の最小結線: 鍵（OS 安全領域）→ 暗号化ストア → local-api（pipeline の判定）→ fetch ブリッジ。
+// 画面（www/app.js・HTML・CSS）は一切変更しない。外部送信なし。
+import { SecureStore } from './secure-store.js';
+import { createLocalApi, installFetchBridge, WIPE_CONFIRM } from './local-api.js';
+import { platformKeyProvider } from './key-provider.js';
+import { createRunCheck, webviewFetchers, tauriFetchers, consumePendingCheck } from './run-check.js';
+import { Scheduler, MIN_INTERVAL_MS } from './scheduler.js';
+import { SLACK_WORKSPACE, APP_VERSION } from './session.js';
+
+/** 暗号文（SecureStore が出す {v,iv,ct} JSON）だけを置く保存領域。鍵はここに置かない。 */
+export function webStorageBackend(ls, prefix = 'mh.enc.') {
+  if (!ls) throw new Error('保存領域がありません');
+  return {
+    get: async (k) => ls.getItem(prefix + k),
+    set: async (k, v) => { ls.setItem(prefix + k, v); },
+    delete: async (k) => { ls.removeItem(prefix + k); },
+    keys: async () => {
+      const out = [];
+      for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k?.startsWith(prefix)) out.push(k.slice(prefix.length)); }
+      return out;
+    },
+  };
+}
+
+/**
+ * 完全削除（UI から呼ぶ）。利用者の確認ダイアログ必須。データ＋鍵を消し、空の状態で再起動する。
+ * 画面デザインを変えないため、ボタンは追加せず window.magnetHub.wipeAll() として公開する。
+ */
+export async function requestWipe(api, env = globalThis) {
+  const ok = typeof env.confirm === 'function' && env.confirm(
+    '端末内の全データ（暗号化データと暗号鍵）を完全に削除します。元に戻せません。よろしいですか？');
+  if (!ok) return { ok: false, error: 'cancelled' };
+  const r = await api.handle('/api/data/wipe', { method: 'POST', body: { confirm: WIPE_CONFIRM } });
+  if (r?.ok) env.location?.reload?.();
+  return r;
+}
+
+/** ログアウト（UI から呼ぶ）。wipe=true で全データと鍵も消す。 */
+export async function requestLogout(api, env = globalThis, { wipe = false } = {}) {
+  const msg = wipe
+    ? 'ログアウトして、端末内の全データと暗号鍵も削除します。元に戻せません。よろしいですか？'
+    : 'ログアウトしますか？（端末内のデータは残ります）';
+  const ok = typeof env.confirm === 'function' && env.confirm(msg);
+  if (!ok) return { ok: false, error: 'cancelled' };
+  const r = await api.handle('/api/session/logout', { method: 'POST', body: wipe ? { wipe: true, confirm: WIPE_CONFIRM } : {} });
+  if (r?.ok) env.location?.reload?.();
+  return r;
+}
+
+/** Google公式ログイン画面。continueは*.google.comのみ許可（外部URLだと400 malformed）。
+ * Gmailへ戻す形で学校Googleアカウントにログインし、Slack/N LobbyはそのセッションでSSOする。 */
+export const GOOGLE_LOGIN_URL = 'https://accounts.google.com/AccountChooser?continue=' +
+  encodeURIComponent('https://mail.google.com/mail/');
+
+/** 公式ログイン等をシステムブラウザで開く（通常のサイトのGoogleログインと同じ方式）。
+ * Tauri WebViewでは window.open が無効でGoogleも埋め込みログインを拒否するため、ホスト経由で外部ブラウザへ。 */
+export async function openExternal(url, env = globalThis) {
+  const invoke = env.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') { try { await invoke('open_external', { url }); return true; } catch { /* 下へ */ } }
+  try { return !!env.open?.(url, '_blank', 'noopener'); } catch { return false; }
+}
+
+/** ログイン前はダッシュボード等のアプリ画面を出さない（背景＋専用ログイン画面のみ）。 */
+export function lockAppScreen(env = globalThis) {
+  const doc = env.document; if (!doc?.body) return;
+  if (!doc.getElementById?.('mh-login-style')) {
+    const st = doc.createElement('style'); st.id = 'mh-login-style';
+    st.textContent = 'body.mh-locked .app,body.mh-locked .drawer,body.mh-locked .modal,body.mh-locked .toasts{display:none!important}' +
+      '.login-gate{position:fixed;inset:0;z-index:200;display:grid;place-items:center;padding:20px}' +
+      '.mh-google-btn{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;padding:13px 16px;border-radius:999px;border:1px solid rgba(0,0,0,.12);background:#fff;color:#1f1f1f;font-size:16px;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.25)}' +
+      '.mh-google-btn:hover{filter:brightness(.97)} .mh-google-btn:active{transform:scale(.98)}';
+    (doc.head ?? doc.body).appendChild(st);
+  }
+  doc.body.classList?.add('mh-locked');
+}
+export function unlockAppScreen(env = globalThis) { env.document?.body?.classList?.remove('mh-locked'); }
+
+const GOOGLE_G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>';
+
+/** ログイン先ごとの公式ページ（外部ブラウザ予備用）。 */
+export const LOGIN_URLS = Object.freeze({
+  google: GOOGLE_LOGIN_URL,
+  slack: 'https://' + SLACK_WORKSPACE.domain + '/',
+  nlobby: 'https://nlobby.nnn.ed.jp/',
+});
+
+/** Tauri のイベント購読（無ければ null）。 */
+function tauriListen(env, name, cb) {
+  const listen = env.__TAURI__?.event?.listen;
+  if (typeof listen !== 'function') return null;
+  try { return Promise.resolve(listen(name, (e) => cb(e?.payload ?? {}))).catch(() => null); } catch { return null; }
+}
+
+/**
+ * 公式ログインを開く。PC版はアプリ内の公式ログイン窓（完了を自動検知）、
+ * 使えなければ外部ブラウザ。戻り値 'in-app' | 'external' | false。
+ */
+export async function openLogin(target = 'google', env = globalThis) {
+  const invoke = env.__TAURI__?.core?.invoke;
+  if (typeof invoke === 'function') {
+    try { await invoke('open_login_window', { target }); return 'in-app'; } catch { /* 外部ブラウザへ */ }
+  }
+  return (await openExternal(LOGIN_URLS[target] ?? GOOGLE_LOGIN_URL, env)) ? 'external' : false;
+}
+
+/** 専用ログイン画面。最初にこれだけを表示し、「Googleでログイン」からGoogle公式画面へ飛ぶ。 */
+export function showLoginGate(api, env = globalThis) {
+  lockAppScreen(env);
+  return new Promise((resolve) => {
+    const doc = env.document;
+    const wrap = doc.createElement('div');
+    wrap.className = 'login-gate';
+    wrap.innerHTML =
+      '<section class="card" style="width:min(440px,94vw)"><div class="card-h"><h2>MagnetHub</h2></div><div class="card-b">' +
+      `<p class="note small">バージョン: ${APP_VERSION}</p>` +
+      `<p class="note">Slackワークスペース：<b>${SLACK_WORKSPACE.name}</b>（${SLACK_WORKSPACE.domain}）</p>` +
+      '<p class="note">学校アカウントでログインするだけで、Slack・Gmail・N Lobbyの自動収集が始まります。あとの入力はありません。</p>' +
+      `<button class="mh-google-btn" id="mh-google-login" type="button">${GOOGLE_G}<span>Googleでログイン</span></button>` +
+      '<p class="note small">押すとGoogleの公式ログイン画面が開きます。パスワードはGoogle側でのみ入力し、MagnetHubは受け取りも保存もしません。ログイン状態だけをこの端末内に暗号化して保管します。</p>' +
+      '<p class="note small" id="mh-login-status" aria-live="polite"></p>' +
+      '<div id="mh-login-done" hidden><p class="note small">Gmailの受信トレイが表示されたらログイン完了です。ブラウザで開いた場合は、このMagnetHubの画面に戻って（Macは Dock の MagnetHub をクリック、または ⌘+Tab）下のボタンを押してください。</p>' +
+      '<button class="btn primary" id="mh-login-complete" type="button" style="width:100%">ログイン完了・自動収集を開始</button></div>' +
+      '<p class="note warn small" id="mh-login-err" hidden></p>' +
+      '</div></section>';
+    doc.body.appendChild(wrap);
+    const status = (t) => { const el = wrap.querySelector('#mh-login-status'); if (el) el.textContent = t; };
+    let finishing = false, unlisten = null;
+    const complete = async () => {
+      if (finishing) return; finishing = true;
+      const r = await api.handle('/api/session/login', { method: 'POST', body: { provider: 'google' } });
+      if (r?.ok) {
+        Promise.resolve(unlisten).then(u => { try { u?.(); } catch { /* 無視 */ } });
+        wrap.remove(); unlockAppScreen(env); resolve(r.session); return;
+      }
+      finishing = false;
+      const err = wrap.querySelector('#mh-login-err');
+      err.hidden = false; err.textContent = r?.error || 'ログインできませんでした';
+    };
+    // アプリ内ログイン窓が Gmail に着いた＝Googleログイン完了 → 押さなくても自動で入る
+    unlisten = tauriListen(env, 'mh-login-step', (p) => { if (p?.target === 'google' && p?.done) { status('Googleログインを確認しました。自動収集を開始します…'); complete(); } });
+    wrap.querySelector('#mh-google-login').addEventListener('click', async () => {
+      wrap.querySelector('#mh-login-done').hidden = false;
+      const how = await openLogin('google', env);
+      if (how === 'in-app') status('アプリ内にGoogle公式ログイン画面を開きました。ログインが終わると自動でダッシュボードへ進みます（続けてSlack・N Lobbyのログイン画面も順に開きます）。');
+      else if (how === 'external') status('ブラウザでGoogle公式ログイン画面を開きました。ログイン後はこの画面に戻り「ログイン完了・自動収集を開始」を押してください。');
+      else { const e = wrap.querySelector('#mh-login-err'); e.hidden = false;
+        e.innerHTML = 'ブラウザを開けませんでした。次のアドレスをブラウザで開いてください：<br><a href="' + GOOGLE_LOGIN_URL + '" target="_blank" rel="noopener">' + GOOGLE_LOGIN_URL + '</a>'; }
+    });
+    wrap.querySelector('#mh-login-complete').addEventListener('click', complete);
+  });
+}
+
+/**
+ * ログイン後の自動収集: 即時1回＋プラットフォーム最小間隔の定期チェック＋画面復帰時。
+ * 結果ごとに magnethub:collected を発火（画面の数字・状態を再描画させる）。2回目以降の呼び出しは同じ制御を返す。
+ */
+export function startAutoCollect(check, env = globalThis, { platform, intervalMs, reason = 'login' } = {}) {
+  if (env.__mhAutoCollect) return env.__mhAutoCollect;
+  const plat = platform ?? (env.Capacitor ? 'android' : 'pc');
+  const fire = (name, detail) => {
+    try { const CE = env.CustomEvent ?? globalThis.CustomEvent; env.dispatchEvent?.(new CE(name, { detail })); } catch { /* 無視 */ }
+  };
+  const sch = new Scheduler({
+    platform: plat, intervalMs: intervalMs ?? MIN_INTERVAL_MS[plat] ?? MIN_INTERVAL_MS.pc,
+    task: async (why) => {
+      fire('magnethub:collect-start', { reason: why });
+      try { const r = await check(why); fire('magnethub:collected', { ok: r?.ok !== false, reason: why, newImportant: r?.newImportant ?? 0, status: r?.status ?? {} }); return r; }
+      catch (e) { fire('magnethub:collected', { ok: false, reason: why }); throw e; }
+    },
+  });
+  const timer = (env.setInterval ?? setInterval)(() => { void sch.tickIfDue(); }, sch.intervalMs);
+  timer?.unref?.();
+  const onVisible = () => { if (!env.document?.hidden) void sch.tickIfDue(); };
+  env.document?.addEventListener?.('visibilitychange', onVisible);
+  const ctrl = {
+    scheduler: sch,
+    first: sch.runOnce(reason),
+    runNow: (why = 'manual') => sch.runOnce(why),
+    stop() { (env.clearInterval ?? clearInterval)(timer); env.document?.removeEventListener?.('visibilitychange', onVisible); env.__mhAutoCollect = null; },
+  };
+  env.__mhAutoCollect = ctrl;
+  return ctrl;
+}
+
+/** UI 起動時に呼ぶ。失敗時は例外（平文保存へのフォールバックはしない）。 */
+export async function bootApp({ env = globalThis, keyProvider, storage, runCheck = null } = {}) {
+  const store = new SecureStore(storage ?? webStorageBackend(env.localStorage), keyProvider ?? platformKeyProvider(env));
+  await store.init();
+  // 実収集: 明示注入が無ければ WebView プラグイン取得で結線（有効ソースは collect_config 次第）
+  const check = runCheck ?? createRunCheck({ store, fetchers: webviewFetchers(env) ?? tauriFetchers(env) ?? {} });
+  const api = createLocalApi({ store, runCheck: check });
+  // 定期実行が残した要チェックがあれば起動時に1回回す（失敗しても起動は止めない）
+  consumePendingCheck(env).then(p => { if (p) return check('periodic'); }).catch(() => {});
+  const uninstall = installFetchBridge(api, env);
+  env.magnetHub = Object.freeze({
+    wipeAll: () => requestWipe(api, env),
+    session: async () => (await api.handle('/api/session', { method: 'GET' }))?.session ?? null,
+    logout: (opts) => requestLogout(api, env, opts),
+    openExternal: (url) => openExternal(url, env),
+    openLogin: (target) => openLogin(target, env),
+    collectNow: () => (env.__mhAutoCollect ? env.__mhAutoCollect.runNow('manual') : check('manual')),
+  });
+  return { store, api, uninstall, check };
+}

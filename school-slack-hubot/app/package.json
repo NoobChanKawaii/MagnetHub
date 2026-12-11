@@ -1,0 +1,20 @@
+{
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.0.0"
+  },
+  "description": "MagnetHub 非公式アプリ試作（個人情報は端末保管、読み取り専用）",
+  "devDependencies": {
+    "@capacitor/cli": "^6.0.0",
+    "@tauri-apps/cli": "^2"
+  },
+  "name": "magnethub-app",
+  "private": true,
+  "scripts": {
+    "sync-www": "node tools/sync-www.mjs",
+    "test": "node --test tests/app.test.mjs tests/core.test.mjs tests/pipeline.test.mjs tests/timer.test.mjs tests/updater.test.mjs tests/review.test.mjs tests/boot.test.mjs tests/pc-vault.test.mjs tests/run-check.test.mjs tests/session.test.mjs tests/pc-host.test.mjs tests/local-ai.test.mjs tests/fix-v5.test.mjs tests/fix-v10.test.mjs tests/fix-v12.test.mjs tests/fix-v13.test.mjs tests/fix-v14.test.mjs tests/fix-v15.test.mjs tests/fix-v17.test.mjs tests/fix-v18.test.mjs tests/fix-v20.test.mjs tests/concierge.test.mjs tests/fix-v24.test.mjs",
+    "tauri": "tauri"
+  },
+  "type": "module",
+  "version": "0.1.0"
+}

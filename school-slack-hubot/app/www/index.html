@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>MagnetHub</title>
+<link rel="icon" href="./favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./app.css">
+<link rel="preload" as="image" href="./nature-1.jpg">
+</head>
+<body>
+<div class="forest-bg" aria-hidden="true">
+  <div class="forest-photo"></div>
+  <div class="fog fog-1"></div>
+  <div class="fog fog-2"></div>
+  <div class="forest-silhouette"></div>
+  <div class="fog fog-3"></div>
+  <div class="forest-light"></div>
+</div>
+<div class="app">
+  <aside class="nav" aria-label="メインメニュー">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.2" fill="currentColor"/><circle cx="12" cy="10.5" r="1.2" fill="currentColor"/><circle cx="15" cy="10.5" r="1.2" fill="currentColor"/></svg>
+      <span>Magnet<b>Hub</b></span>
+    </div>
+    <nav>
+      <a href="#/dashboard" data-route="dashboard"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg><span><span class="lg">ダッシュボード</span><span class="sm-only">概要</span></span></a>
+      <a href="#/inbox" data-route="inbox"><svg viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8v6H4zM4 13h5l1 2h4l1-2h5"/></svg><span>新着</span><em class="count" id="nav-unread"></em></a>
+      <a href="#/filters" data-route="filters"><svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg><span><span class="lg">フィルター</span><span class="sm-only">フィルタ</span></span><em class="count" id="nav-sugg"></em></a>
+      <a href="#/calendar" data-route="calendar" class="sm-hide" hidden><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>締切カレンダー</span></a>
+      <a href="#/concierge" data-route="concierge"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><span>コンシェルジュ</span></a>
+      <a href="#/settings" data-route="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>設定</span></a>
+      <a href="#/status" data-route="status" class="sm-hide"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>監視状態</span></a>
+    </nav>
+    <div class="nav-foot"><div id="nav-status"></div><a class="small" href="#/setup">セットアップ・使い方</a></div>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <div class="top-spacer"></div>
+      <div class="top-right">
+        <button class="pill focus-pill" id="ov-pill" hidden title="一時的な絞り込み（クリックで変更・解除）"></button>
+        <span class="pill" id="mode-pill"></span>
+        <div class="bell-wrap">
+          <button class="btn ghost icon" id="bell" title="通知" aria-label="通知" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg><em class="count hot" id="bell-count" hidden></em></button>
+          <section class="bell-panel" id="bell-panel" hidden aria-label="通知"></section>
+        </div>
+        <button class="btn ghost icon" id="refresh-btn" title="再読み込み (r)" aria-label="再読み込み"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+        <button class="btn ghost icon" id="help-btn" title="ショートカット (?)" aria-label="ショートカット一覧">?</button>
+      </div>
+    </header>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</div>
+
+<div class="drawer" id="drawer" hidden>
+  <div class="drawer-backdrop" data-close></div>
+  <section class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title"></section>
+</div>
+<div class="modal" id="modal" hidden>
+  <div class="drawer-backdrop" data-close></div>
+  <section class="modal-panel" role="dialog" aria-modal="true"></section>
+</div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<script type="module" src="./src/boot-web.js"></script>
+</body>
+</html>

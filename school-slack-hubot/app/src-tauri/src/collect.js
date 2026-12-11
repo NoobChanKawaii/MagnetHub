@@ -1,0 +1,390 @@
+// MagnetHub 収集窓の同梱スクリプト（Rust collect_source が initialization_script として注入）。
+// 読み取り専用: 各公式サイト自身の読み取りAPI/フィードだけを呼ぶ。送信・参加・リアクション・既読付けはしない。
+// 結果は Tauri IPC（collect_result）で端末内の MagnetHub にだけ渡す。外部送信なし。パスワードには触れない。
+(function () {
+  'use strict';
+  var SOURCE = '__MH_SOURCE__';
+  // Slack で呼んでよいメソッド（すべて読み取り）。これ以外は呼べない。
+  var SLACK_READ_ONLY = ['auth.test', 'client.counts', 'users.conversations', 'conversations.history', 'users.info'];
+
+  // 非表示窓ではタイマー（setTimeout）が間引かれ・止まることがある。待ちは経過時刻で判定し、
+  // setTimeout に加えて Rust 側が毎秒 eval で呼ぶ __mhTick()・DOM 変化でも起こす（どれか1つで進む）。
+  var waiters = [];
+  function tick() {
+    var now = Date.now();
+    waiters = waiters.filter(function (w) { if (now >= w.at) { w.fn(); return false; } return true; });
+  }
+  function sleep(ms) {
+    return new Promise(function (r) {
+      var done = false;
+      var fn = function () { if (!done) { done = true; r(); } };
+      if (!(ms > 0)) return fn();
+      waiters.push({ at: Date.now() + ms, fn: fn });
+      try { setTimeout(fn, ms); } catch (e) { /* tick に任せる */ }
+    });
+  }
+  /** p が ms 以内に終わらなければ code で失敗（fetch が非表示窓で止まっても全体を止めない） */
+  function within(p, ms, code) {
+    return new Promise(function (resolve, reject) {
+      var settled = false, timer = null, w = null;
+      function end() {
+        settled = true;
+        try { clearTimeout(timer); } catch (e) { /* 無視 */ }
+        waiters = waiters.filter(function (x) { return x !== w; });
+      }
+      var fire = function () { if (!settled) { end(); reject(codeErr(code)); } };
+      w = { at: Date.now() + ms, fn: fire };
+      waiters.push(w);
+      try { timer = setTimeout(fire, ms); } catch (e) { /* tick に任せる */ }
+      Promise.resolve(p).then(function (v) { if (!settled) { end(); resolve(v); } },
+        function (e) { if (!settled) { end(); reject(e); } });
+    });
+  }
+  function codeErr(code) { var e = new Error(code); e.code = code; return e; }
+  function isLoginPage(loc) {
+    var p = String(loc.pathname || '').toLowerCase();
+    return loc.hostname === 'accounts.google.com' || /signin|sign_in|login/.test(p);
+  }
+
+  async function gmail(env) {
+    // 未読フィード（公式・読み取り専用）
+    var r = await env.fetch('/mail/u/0/feed/atom', { credentials: 'include' });
+    if (r.status === 401 || r.status === 403) return { loginRequired: true };
+    if (!r.ok) throw new Error('gmail-feed-' + r.status);
+    var body = await r.text();
+    // ログイン画面（HTML）へ転送された場合はフィードではない＝要ログイン
+    if (!/<feed[\s>]/.test(body)) return { loginRequired: true };
+    var x = new env.DOMParser().parseFromString(body, 'text/xml');
+    if (x.getElementsByTagName('parsererror').length) throw new Error('gmail-feed-parse');
+    var entries = Array.prototype.slice.call(x.getElementsByTagName('entry'), 0, 100);
+    var items = entries.map(function (e) {
+      function g(t, root) { var n = (root || e).getElementsByTagName(t)[0]; return n ? String(n.textContent || '') : ''; }
+      var link = e.getElementsByTagName('link')[0];
+      var author = e.getElementsByTagName('author')[0];
+      return { id: g('id'), title: g('title'), body: g('summary'), sender: author ? (g('name', author) || g('email', author)) : '',
+        created_at: g('issued') || g('modified'), url: link ? link.getAttribute('href') : '', kind: 'mail', read: false };
+    }).filter(function (it) { return it.id; });
+    return { items: items, unreadSnapshot: true };
+  }
+
+  var SLACK_DOMAIN = 'n-highschool';
+  /** Slack Web クライアントの localStorage から学校ワークスペースを探す（形式の版違いに耐える）。
+   * 戻り値: {team} | {why:'no-config'|'no-team'|'no-token'}。トークンは収集窓の中だけで使い、外へ出さない。 */
+  function slackTeam(env) {
+    var ls = env.localStorage, keys = ['localConfig_v2'];
+    try {
+      for (var i = 0; i < (ls.length || 0); i++) {
+        var k = ls.key(i);
+        if (/^localConfig_v\d+$/.test(k) && keys.indexOf(k) < 0) keys.push(k);
+      }
+    } catch (e) { /* key 列挙不可なら v2 だけ */ }
+    var anyCfg = false, found = null;
+    keys.forEach(function (k) {
+      if (found && found.token) return;
+      var cfg = null;
+      try { cfg = JSON.parse(ls.getItem(k) || 'null'); } catch (e) { cfg = null; }
+      if (!cfg || typeof cfg !== 'object') return;
+      var raw = cfg.teams || (cfg.data && cfg.data.teams) || null;
+      if (!raw) return;
+      anyCfg = true;
+      var teams = Array.isArray(raw) ? raw : Object.keys(raw).map(function (id) { var t = raw[id]; if (t && !t.id) t.id = id; return t; });
+      teams = teams.filter(function (t) { return t && typeof t === 'object'; });
+      var mine = teams.filter(function (t) {
+        return t.domain === SLACK_DOMAIN || String(t.url || '').indexOf('//' + SLACK_DOMAIN + '.slack.com') >= 0;
+      })[0];
+      // 学校以外のワークスペースは使わない。1つだけで domain 欄が無い形式のときだけそれを使う
+      if (!mine && teams.length === 1 && !teams[0].domain && !teams[0].url) mine = teams[0];
+      if (mine && (!found || (!found.token && mine.token))) found = mine;
+    });
+    if (!anyCfg) return { why: 'no-config' };
+    if (!found) return { why: 'no-team' };
+    if (!found.token) return { why: 'no-token' };
+    return { team: found };
+  }
+
+  async function slackApi(env, opt) {
+    opt = opt || {};
+    // 非表示窓ではタイマーが間引かれるので回数でなく経過時間で待つ（最大 waitMs）
+    var waitMs = opt.waitMs != null ? opt.waitMs : 30000;
+    var retryMs = opt.retryMs != null ? opt.retryMs : 1500;
+    var fetchMs = opt.fetchMs != null ? opt.fetchMs : 20000;
+    var found, t0 = Date.now();
+    for (;;) {
+      found = slackTeam(env);
+      if (found.team || Date.now() - t0 >= waitMs) break;
+      await sleep(500);
+    }
+    // 設定自体が無い = 未ログイン。設定はあるのに学校の team/トークンが無い = 形式違いの可能性 → 原因コード付き
+    if (found.why === 'no-config') return { loginRequired: true };
+    if (!found.team) throw codeErr('slack-' + found.why);
+    var team = found.team;
+    // 取得経路: ワークスペースの API → 同一オリジン（app.slack.com、CORS 不要）。成功した経路を以後使う
+    var bases = [];
+    var u = String(team.url || '');
+    if (/^https:\/\/[a-z0-9-]+\.slack\.com\/?$/.test(u)) bases.push(u.replace(/\/?$/, '/') + 'api/');
+    if (bases.indexOf('https://' + SLACK_DOMAIN + '.slack.com/api/') < 0) bases.push('https://' + SLACK_DOMAIN + '.slack.com/api/');
+    if (/^[A-Z0-9]+$/.test(String(team.id || ''))) bases.push('https://app.slack.com/api/');
+    function urlOf(base, method) {
+      return base + method + (base.indexOf('https://app.slack.com/') === 0 ? '?slack_route=' + team.id : '');
+    }
+    async function once(base, method, params) {
+      var fd = new env.FormData();
+      fd.append('token', team.token);
+      Object.keys(params || {}).forEach(function (k) { fd.append(k, String(params[k])); });
+      var r;
+      try { r = await within(env.fetch(urlOf(base, method), { method: 'POST', body: fd, credentials: 'include' }), fetchMs, 'slack-timeout:' + method); }
+      catch (e) { if (e.code) throw e; throw codeErr('slack-fetch:' + method); } // TypeError（通信/CORS 拒否）等
+      if (r.status === 429) throw codeErr('slack-http-429:' + method);
+      if (r.status && r.status >= 400) { var he = codeErr('slack-http-' + r.status + ':' + method); he.route = r.status === 404 || r.status >= 500; throw he; }
+      var j;
+      try { j = await r.json(); } catch (e) { var ne = codeErr('slack-not-json:' + method); ne.route = true; throw ne; }
+      if (!j || typeof j !== 'object') { var oe = codeErr('slack-not-json:' + method); oe.route = true; throw oe; }
+      if (!j.ok) { var err = new Error(method); err.slack = String(j.error || 'unknown'); throw err; }
+      return j;
+    }
+    async function call(method, params) {
+      if (SLACK_READ_ONLY.indexOf(method) < 0) throw new Error('not-read-only');
+      var last = null;
+      for (var b = 0; b < bases.length; b++) {
+        for (var attempt = 0; attempt < 2; attempt++) {
+          try {
+            var j = await once(bases[b], method, params);
+            if (b > 0) { bases = bases.slice(b).concat(bases.slice(0, b)); } // 通った経路を先頭へ
+            return j;
+          } catch (e) {
+            last = e;
+            var transient = /^slack-(fetch|timeout|http-429)/.test(e.code || '') || e.slack === 'ratelimited';
+            if (attempt === 0 && transient) { await sleep(retryMs); continue; }
+            break;
+          }
+        }
+        // 経路の問題（通信失敗・HTML・404/5xx）なら次の経路へ。Slack のエラー応答・429 は経路を変えても同じ
+        if (!(last && (/^slack-(fetch|timeout)/.test(last.code || '') || last.route))) throw last;
+      }
+      throw last;
+    }
+    var me;
+    try { me = (await call('auth.test')).user_id; }
+    catch (e) { if (e.slack === 'invalid_auth' || e.slack === 'not_authed' || e.slack === 'token_revoked') return { loginRequired: true }; throw e; }
+    return { call: call, me: me };
+  }
+
+  async function slack(env, opt) {
+    var api = await slackApi(env, opt);
+    if (api.loginRequired) return api;
+    var call = api.call, me = api.me;
+    var counts = await call('client.counts', {});
+    var convs = {};
+    var cursor = '';
+    for (var page = 0; page < 5; page++) {
+      // 会話一覧は名前付けだけに使う。失敗しても未読本文の取得は続ける（名前は ID のまま）
+      var lc;
+      try { lc = await call('users.conversations', { types: 'public_channel,private_channel,mpim,im', exclude_archived: true, limit: 500, cursor: cursor }); }
+      catch (e) { break; }
+      (lc.channels || []).forEach(function (c) { convs[c.id] = c; });
+      cursor = (lc.response_metadata && lc.response_metadata.next_cursor) || '';
+      if (!cursor) break;
+    }
+    var states = [].concat(counts.channels || [], counts.mpims || [], counts.ims || []);
+    var targets = states.filter(function (c) { return c.has_unreads || c.mention_count > 0 || c.dm_count > 0; })
+      .sort(function (a, b) { return ((b.mention_count || 0) + (b.dm_count || 0)) - ((a.mention_count || 0) + (a.dm_count || 0)); })
+      .slice(0, 12);
+    var cache = {};
+    try { cache = JSON.parse(env.localStorage.getItem('mh_user_names') || '{}') || {}; } catch (e) { cache = {}; }
+    async function userName(id) {
+      if (!id) return '';
+      if (cache[id]) return cache[id];
+      if (Object.keys(cache).length > 2000) cache = {};
+      try { var u = (await call('users.info', { user: id })).user || {}; var p = u.profile || {};
+        cache[id] = p.display_name || p.real_name || u.name || id; } catch (e) { cache[id] = id; }
+      return cache[id];
+    }
+    var items = [], histFail = null, histOk = 0;
+    for (var t = 0; t < targets.length; t++) {
+      var st = targets[t], conv = convs[st.id] || {};
+      var hist;
+      // 1チャンネルの失敗（権限・削除済み等）で全体を落とさない。全滅ならその理由で失敗
+      try { hist = await call('conversations.history', { channel: st.id, limit: 15 }); histOk++; }
+      catch (e) { histFail = e; continue; }
+      var isDm = !!conv.is_im;
+      var dmName = isDm ? await userName(conv.user) : '';
+      for (var m = 0; m < (hist.messages || []).length; m++) {
+        var msg = hist.messages[m];
+        if (msg.subtype && msg.subtype !== 'bot_message' && msg.subtype !== 'thread_broadcast') continue;
+        var text = String(msg.text || '');
+        var mention = text.indexOf('<@' + me + '>') >= 0 || /<!(here|channel|everyone)/.test(text);
+        var sender = msg.user ? await userName(msg.user) : (msg.username || (msg.bot_profile && msg.bot_profile.name) || '');
+        text = text.replace(/<@([A-Z0-9]+)>/g, function (_, id) { return '@' + (cache[id] || id); });
+        items.push({ id: st.id + '-' + msg.ts, channel: isDm ? dmName : (conv.name || ''), sender: sender, text: text,
+          ts: Math.floor(Number(msg.ts)), is_dm: isDm || !!conv.is_mpim, is_mention: mention, joined: true,
+          permalink: 'https://n-highschool.slack.com/archives/' + st.id + '/p' + String(msg.ts).replace('.', ''),
+          read: Number(msg.ts) <= Number(st.last_read || 0), kind: isDm ? 'dm_unread' : mention ? 'mention' : 'channel_post' });
+      }
+    }
+    try { env.localStorage.setItem('mh_user_names', JSON.stringify(cache)); } catch (e) { /* 無視 */ }
+    if (histFail && !histOk) throw histFail;
+    // 一部チャンネルが取れなかった回は「無い=既読」とみなさない
+    return { items: items, unreadSnapshot: !histFail };
+  }
+
+  var NOTICE_RE = /news|notice|notification|information|oshirase|announcement/i;
+  /** 文書（表示中 DOM か fetch した HTML）からお知らせを抽出: リンク + Next.js の埋め込みデータ */
+  function nlobbyExtract(doc, origin) {
+    var out = [];
+    var as = Array.prototype.slice.call(doc.querySelectorAll('a[href]') || []);
+    as.forEach(function (a) {
+      var href = a.getAttribute('href') || '';
+      var title = String(a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!NOTICE_RE.test(href) || title.length <= 3) return;
+      var abs = a.href && /^https:/.test(a.href) ? a.href : (/^\//.test(href) ? origin + href : href);
+      if (!/^https:\/\/[a-z0-9.-]*nnn\.ed\.jp\//.test(abs)) return;
+      out.push({ id: abs, title: title.slice(0, 300), url: abs, kind: 'nlobby_notice' });
+    });
+    // SSR/Next.js: <script id="__NEXT_DATA__"> の JSON から title と id を持つお知らせらしき配列を拾う
+    var nd = doc.getElementById ? doc.getElementById('__NEXT_DATA__') : null;
+    if (nd) {
+      var data = null;
+      try { data = JSON.parse(nd.textContent || 'null'); } catch (e) { data = null; }
+      var budget = 20000;
+      (function walk(v, key, depth) {
+        if (!v || typeof v !== 'object' || depth > 12 || --budget < 0) return;
+        if (Array.isArray(v)) {
+          if (NOTICE_RE.test(key || '')) {
+            v.slice(0, 100).forEach(function (n) {
+              if (!n || typeof n !== 'object') return;
+              var title = n.title || n.subject || n.name;
+              var id = n.id != null ? n.id : n.newsId != null ? n.newsId : n.uuid;
+              if (typeof title !== 'string' || title.trim().length <= 3 || id == null) return;
+              var url = typeof n.url === 'string' && /^https:\/\/[a-z0-9.-]*nnn\.ed\.jp\//.test(n.url) ? n.url : '';
+              out.push({ id: url || 'nlobby-' + String(id).slice(0, 80), title: title.replace(/\s+/g, ' ').trim().slice(0, 300), url: url,
+                body: typeof n.body === 'string' ? n.body.slice(0, 2000) : undefined,
+                created_at: n.publishedAt || n.published_at || n.createdAt || n.created_at || undefined, kind: 'nlobby_notice' });
+            });
+          }
+          v.forEach(function (x) { walk(x, key, depth + 1); });
+          return;
+        }
+        Object.keys(v).forEach(function (k) { walk(v[k], k, depth + 1); });
+      })(data, '', 0);
+    }
+    var seen = {};
+    return out.filter(function (it) { if (seen[it.id]) return false; seen[it.id] = 1; return true; }).slice(0, 100);
+  }
+
+  /**
+   * N Lobby: 描画完了を sleep で待たない。①表示中 DOM を即抽出 ②空なら同一オリジンの一覧ページを fetch して
+   * HTML から即抽出（非表示窓でも進む）③それでも空なら DOM 変化/tick で短く待つ。何も無ければ空で返す（時間切れにしない）。
+   */
+  async function nlobby(env, opt) {
+    opt = opt || {};
+    var doc = env.document;
+    var origin = env.location && env.location.hostname ? 'https://' + env.location.hostname : 'https://nlobby.nnn.ed.jp';
+    var items = nlobbyExtract(doc, origin);
+    if (items.length) return { items: items };
+    if (env.fetch && env.DOMParser) {
+      var paths = opt.paths || ['/news', '/notice', '/information', '/'];
+      for (var i = 0; i < paths.length && !items.length; i++) {
+        var r;
+        try { r = await within(env.fetch(origin + paths[i], { credentials: 'include', redirect: 'follow' }), opt.fetchMs != null ? opt.fetchMs : 15000, 'nlobby-fetch-timeout'); }
+        catch (e) { continue; }
+        if (r.url && isLoginPage(new URL(r.url))) return { loginRequired: true };
+        if (!r.ok) continue;
+        var html = '';
+        try { html = await r.text(); } catch (e) { continue; }
+        var parsed = new env.DOMParser().parseFromString(html, 'text/html');
+        items = nlobbyExtract(parsed, origin);
+      }
+      if (items.length) return { items: items };
+    }
+    // SPA が後から描画する場合だけ、DOM 変化・tick で再抽出（上限 waitMs）
+    var waitMs = opt.waitMs != null ? opt.waitMs : 8000, t0 = Date.now();
+    var mo = null, wake = null;
+    try {
+      if (env.MutationObserver && doc.body) {
+        mo = new env.MutationObserver(function () { if (wake) wake(); });
+        mo.observe(doc.body, { childList: true, subtree: true });
+      }
+      while (!items.length && Date.now() - t0 < waitMs) {
+        await new Promise(function (res) { wake = res; sleep(500).then(res); });
+        wake = null;
+        items = nlobbyExtract(doc, origin);
+      }
+    } finally { if (mo) mo.disconnect(); }
+    return { items: items };
+  }
+
+  // 失敗理由の詳細コード（固定語・HTTP状態・Slackのエラーコードのみ。本文・宛先・URL等の個人情報は入れない）
+  // 想定外の例外は文言を捨て、どの段階の何型の例外かだけ残す（例: exception:slack:TypeError）
+  var SAFE = /^[a-z0-9_.:-]{1,40}$/i;
+  function detailOf(e, where) {
+    var d = e && (e.code || (e.slack ? 'slack:' + e.slack : e.message));
+    d = String(d || '');
+    if (SAFE.test(d) && !/\s/.test(d) && (e && (e.code || e.slack) || /^[a-z0-9_.:-]+$/.test(d) && /[-:]/.test(d))) return d;
+    var name = e && typeof e.name === 'string' && /^[A-Za-z]{1,20}$/.test(e.name) ? e.name : '';
+    var x = 'exception' + (where ? ':' + where : '') + (name ? ':' + name : '');
+    return SAFE.test(x) ? x : 'exception';
+  }
+
+  /** 1ページにつき結果を必ず1回だけ返す（例外・想定外ホスト・ログイン画面でも）。 */
+  async function run(env, send, progress, opt) {
+    opt = opt || {};
+    progress = progress || function () {};
+    var done = false, where = '';
+    function finish(p) { if (done) return; done = true; send(p); }
+    try {
+      var loc = env.location, host = loc.hostname;
+      progress('started');
+      if (isLoginPage(loc)) {
+        // SSO の途中経路かもしれないので少し待ち、ここに留まっていればログインが必要（Rust 側も URL で判定）
+        progress('waiting');
+        await sleep(opt.loginWaitMs != null ? opt.loginWaitMs : 6000);
+        if (env.location.href === loc.href || isLoginPage(env.location)) finish({ loginRequired: true });
+        return;
+      }
+      if (SOURCE === 'gmail' && host === 'mail.google.com') { where = 'gmail'; progress('extracting'); return finish(await gmail(env)); }
+      if (SOURCE === 'slack' && host === 'app.slack.com') { where = 'slack'; progress('extracting'); return finish(await slack(env, opt)); }
+      if (SOURCE === 'slack' && /\.slack\.com$/.test(host)) {
+        // ワークスペース直下（中継画面）: 自動遷移を待ち、進まなければブラウザ版クライアントへ1回だけ移動（閲覧のみ）
+        progress('waiting');
+        await sleep(opt.redirectWaitMs != null ? opt.redirectWaitMs : 5000);
+        if (env.location.href !== loc.href) return; // 遷移した先のページで再実行される
+        var key = 'mh_collect_redirected';
+        var tried = false;
+        try { tried = env.sessionStorage.getItem(key) === '1'; env.sessionStorage.setItem(key, '1'); } catch (e) { tried = true; }
+        if (!tried) { progress('redirect'); env.location.replace('https://app.slack.com/client/'); return; }
+        return finish({ loginRequired: true });
+      }
+      if (SOURCE === 'nlobby' && /(^|\.)nnn\.ed\.jp$/.test(host)) {
+        if (host !== 'nlobby.nnn.ed.jp') {
+          // N Lobby の SSO 中継（*.nnn.ed.jp）: 戻ってくるのを待つ
+          progress('waiting');
+          await sleep(opt.redirectWaitMs != null ? opt.redirectWaitMs : 8000);
+          if (env.location.href !== loc.href) return;
+          return finish({ loginRequired: true });
+        }
+        where = 'nlobby';
+        progress('extracting');
+        return finish(await nlobby(env, opt));
+      }
+      finish({ error: 'host' }); // 想定外のページ（IPC が許可されない場合は Rust 側が URL で判定）
+    } catch (e) {
+      finish({ error: 'extract', detail: detailOf(e, where) });
+    }
+  }
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
+  if (window.top !== window) return;
+  // Rust 側が毎秒 eval で呼ぶ（非表示窓でタイマーが止まっても待ちを進める）。待ち解除以外の作用なし
+  try { Object.defineProperty(window, '__mhTick', { value: tick, configurable: false, writable: false }); } catch (e) { /* 無視 */ }
+  try { document.addEventListener('visibilitychange', tick); } catch (e) { /* 無視 */ }
+  function ipc(cmd, args) {
+    try {
+      var p = window.__TAURI_INTERNALS__.invoke(cmd, args);
+      if (p && p.catch) p.catch(function () { /* 拒否は Rust 側の URL 判定・時間切れ理由で画面に出る */ });
+    } catch (e) { /* 同上 */ }
+  }
+  var send = function (payload) { ipc('collect_result', { source: SOURCE, payload: payload }); };
+  var progress = function (stage) { ipc('collect_progress', { source: SOURCE, stage: stage }); };
+  var start = function () { run(window, send, progress).catch(function () { send({ error: 'extract', detail: 'exception' }); }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true }); else start();
+})();

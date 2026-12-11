@@ -1,0 +1,11 @@
+# MagnetHub
+
+非公式の学校情報ハブ（Slack / Gmail / N Lobby）。個人情報は端末内のみで保管し、外部送信しません。読み取り専用です。
+
+- プライバシー: [PRIVACY.md](PRIVACY.md)
+- 安全性確認: [SAFETY.md](SAFETY.md)
+- セットアップ: [SETUP-GUIDE.md](SETUP-GUIDE.md)
+- 自動更新: 起動時に release/manifest.json を確認し、Ed25519署名とSHA-256が合う場合のみ置き換えます。
+
+
+注: 背景画像・アイコン等のバイナリは release/MagnetHub-PC.zip.b64 内のzipに含まれます。

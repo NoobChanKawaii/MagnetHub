@@ -1,0 +1,95 @@
+// 定期チェック1回分: 収集→名寄せ→判定→暗号化ストア保存→通知候補。
+// 個人情報は端末内のみ。外部送信コードは持たない。通知は候補を返すだけ（表示はOS層）。
+import { collectAll, loginItemId } from './collectors.js';
+import { group, mergeGroup } from './core/hub.js';
+import { judgeItem, actionEvidence } from './core/judge.js';
+import { summarize, brief } from './core/summary.js';
+import { defaultProfiles, normalizeProfiles } from './core/filters.js';
+import { localAiJudge } from './local-ai.js';
+
+export const MAX_ITEMS = 1000;
+
+export async function loadProfiles(store) {
+  const saved = await store.get('profiles');
+  return saved ? normalizeProfiles(saved) : defaultProfiles();
+}
+
+/** 保存済み項目を名寄せ・判定して表示順に並べる（定期チェックと画面で共通）。 */
+export function judgeAll(raw, profile, judgeOpt = {}) {
+  return group(raw.map(it => ({ ...it }))).map(g => {
+    const merged = mergeGroup(g);
+    const judged = judgeItem(merged, {
+      blocks: profile.blocks, strictProfile: profile.strict === true || profile.id === 'focus', thresholds: judgeOpt.thresholds,
+      myNames: judgeOpt.myNames, channelSets: judgeOpt.channelSets,
+    });
+    const ai = localAiJudge(merged, { enabled: judgeOpt.localAi !== false });
+    const th = judgeOpt.thresholds ?? { high: 80, medium: 60 };
+    let score = Math.max(0, Math.min(100, judged.score + ai.adj));
+    const bd = ai.adj ? [...judged.score_breakdown, { label: 'ローカルAI判定' + (ai.reasons.length ? `（${ai.reasons.join('・')}）` : ''), value: ai.adj }] : [...judged.score_breakdown];
+    // 期限・提出・個人宛てなど行動が要る根拠が無いものは「高」にしない（キーワードの重ね掛けで大げさに見えないように）
+    if (score >= th.high && !actionEvidence({ ...merged, ...judged })) {
+      bd.push({ label: '行動が要る根拠（期限・提出・個人宛てなど）が無いため「中」まで', value: th.high - 1 - score });
+      score = th.high - 1;
+    }
+    const full = merged.body || merged.title || '';
+    const level = score >= th.high ? 'high' : score >= th.medium ? 'medium' : 'low';
+    // 一覧用の3点（何の連絡か／締切・日時／すること）。期限切れは表示上「参考」（level/score は内部保持）
+    const b = brief({ ...merged, ...judged, level }, { now: judgeOpt.now ?? Date.now() });
+    return { ...merged, ...judged, score, level,
+      local_ai: ai, summary: summarize(full), brief: b, display_level: b.display_level, expired: b.expired, score_breakdown: bd };
+  }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+}
+
+/**
+ * @param collectors createCollector() の配列
+ * @param store SecureStore（init済み）
+ * @param opt {profileId, thresholds, myNames, channelSets, nowIso}
+ */
+export async function runCollection(collectors, store, opt = {}) {
+  const nowIso = opt.nowIso ?? new Date().toISOString();
+  const { items: fresh, status } = await collectAll(collectors, { nowIso, now: Date.parse(nowIso) });
+  const prev = (await store.get('items')) ?? [];
+  const profiles = await loadProfiles(store);
+  const activeId = opt.profileId ?? (await store.get('active_profile'));
+  const profile = profiles.find(p => p.id === activeId) ?? profiles[0];
+  const judgeOpt = { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets };
+
+  // 通知済みかどうかは名寄せ後の束で見る。束の誰か1件でも前回からあれば、
+  // 新しい出所が既存の束に加わっただけ（または代表が入れ替わっただけ）なので再通知しない。
+  const prevMember = new Set(prev.map(it => it.id));
+
+  // 既存項目の既読/スターは保持し、新規分と合わせる（上限 MAX_ITEMS 件、古い順に落とす）
+  const byId = new Map(prev.map(it => [it.id, it]));
+  // ログインが復旧したソースの「ログイン切れ」項目は消す（次に切れた時に改めて通知されるように）
+  for (const [src, st] of Object.entries(status)) {
+    if (st.ok && !st.loginRequired) byId.delete(loginItemId(src));
+  }
+  // 未読の全量を返すソース（Gmail未読フィード・Slack未読）は、今回に無い既存の未読をサービス側で既読とみなす
+  const freshIds = new Set(fresh.map(it => it.id));
+  for (const [src, st] of Object.entries(status)) {
+    if (!st.ok || st.loginRequired || !st.unreadSnapshot) continue;
+    for (const [id, it] of byId) {
+      if (it.source === src && !it.read && !freshIds.has(id) && it.kind !== 'login_required') byId.set(id, { ...it, read: true });
+    }
+  }
+  for (const it of fresh) {
+    const old = byId.get(it.id);
+    // 既読はサービス側・アプリ側どちらかで読んだら既読（サービスで読んだ分も画面の未読数から減る）
+    byId.set(it.id, old ? { ...it, read: Boolean(it.read || old.read), starred: Boolean(it.starred || old.starred) } : it);
+  }
+  const all = [...byId.values()].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, MAX_ITEMS);
+  const judged = judgeAll(all, profile, judgeOpt);
+
+  const prevStatus = ((await store.get('state').catch(() => null)) ?? {}).status ?? {};
+  for (const [src, st] of Object.entries(status)) {
+    if (st.ok && !st.loginRequired) { st.lastOkAt = nowIso; st.lastOkCount = st.count ?? 0; }
+    else if (prevStatus[src]?.lastOkAt) { st.lastOkAt = prevStatus[src].lastOkAt; st.lastOkCount = prevStatus[src].lastOkCount; }
+  }
+  await store.set('items', all);
+  await store.set('state', { lastRunAt: nowIso, status, profileId: profile.id, judgeOpt });
+
+  const notifications = judged.filter(it =>
+    !it.hidden && it.level === 'high' && !it.expired && !it.read
+    && !(it.member_ids ?? [it.id]).some(id => prevMember.has(id)));
+  return { items: judged, status, notifications, profileId: profile.id, lastRunAt: nowIso };
+}

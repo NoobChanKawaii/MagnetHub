@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "collector",
+  "description": "収集用の非表示窓（公式サイト＝リモートURL）。結果返却と進み具合の合図だけを許可（Rust側でも窓ラベルとホストを検査）。他の権限なし。",
+  "windows": ["mh-collect-*"],
+  "remote": { "urls": ["https://mail.google.com/*", "https://app.slack.com/*", "https://*.slack.com/*", "https://nlobby.nnn.ed.jp/*", "https://*.nnn.ed.jp/*"] },
+  "permissions": ["allow-collect-result", "allow-collect-progress"]
+}
