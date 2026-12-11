@@ -111,9 +111,33 @@ export function base64Encode(buf) {
   return btoa(s);
 }
 
+// zip 取得先は配布リポジトリのみ（署名検証と二重に絞る）。
+const ZIP_URL_PREFIXES = [
+  'https://github.com/NoobChanKawaii/MagnetHub/',
+  'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/',
+];
+export const zipUrlAllowed = (u) => ZIP_URL_PREFIXES.some(x => String(u || '').startsWith(x));
+
+export function base64DecodeToBuffer(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+
+// 時間切れ付き fetch（無期限に「更新しています…」で止まらないため）。
+async function fetchWithTimeout(fetchFn, url, opts, ms) {
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), ms) : null;
+  try { return await fetchFn(url, { ...opts, ...(ctl ? { signal: ctl.signal } : {}) }); }
+  finally { if (timer) clearTimeout(timer); }
+}
+
 /**
- * 起動時チェック→適用。戻り値 {status: 'up-to-date'|'applying'|'unsupported'|'error', version?}
+ * 起動時チェック→適用。戻り値 {status: 'up-to-date'|'applying'|'unsupported'|'error', version?, reason?}
  * 'applying' の後はホストが .app を入れ替えて再起動する（この画面は終了する）。
+ * zip 取得はホスト（Rust: download_update_zip）経由を優先する。WebView の fetch は
+ * GitHub Releases のダウンロードに CORS ヘッダが無く必ず失敗するため（v29→v30 で実際に発生）。
  */
 export async function checkAndApplyAppUpdate({
   fetchFn = globalThis.fetch?.bind(globalThis),
@@ -123,18 +147,26 @@ export async function checkAndApplyAppUpdate({
   keys = UPDATE_PUBLIC_KEYS,
   onStatus = () => {},
 } = {}) {
+  let foundVersion;
   try {
     if (typeof fetchFn !== 'function') return { status: 'unsupported' };
-    const m = await (await fetchFn(manifestUrl, { credentials: 'omit', cache: 'no-store' })).json();
+    const m = await (await fetchWithTimeout(fetchFn, manifestUrl, { credentials: 'omit', cache: 'no-store' }, 30000)).json();
     if (!(await verifyManifest(m, keys))) return { status: 'error', reason: 'signature' };
     if (!versionGt(m.version, currentVersion)) return { status: 'up-to-date', version: currentVersion };
     if (typeof invoke !== 'function') return { status: 'unsupported', version: m.version };
+    if (!zipUrlAllowed(m.zip_url)) return { status: 'error', reason: 'zip-url', version: m.version };
+    foundVersion = m.version;
     onStatus(m.version);
-    const buf = await (await fetchFn(m.zip_url, { credentials: 'omit' })).arrayBuffer();
+    let buf = null;
+    try {
+      const b64 = await invoke('download_update_zip', { url: m.zip_url });
+      if (typeof b64 === 'string' && b64.length > 0) buf = base64DecodeToBuffer(b64);
+    } catch { /* ホスト取得に失敗したら fetch へ（raw URL なら CORS 可） */ }
+    if (!buf) buf = await (await fetchWithTimeout(fetchFn, m.zip_url, { credentials: 'omit' }, 120000)).arrayBuffer();
     if ((await sha256Hex(buf)) !== m.sha256) return { status: 'error', reason: 'sha256', version: m.version };
     await invoke('apply_app_update', { zipBase64: base64Encode(buf), version: m.version });
     return { status: 'applying', version: m.version };
   } catch (e) {
-    return { status: 'error', reason: e?.name ?? 'Error' };
+    return { status: 'error', reason: e?.name ?? 'Error', ...(foundVersion ? { version: foundVersion } : {}) };
   }
 }

@@ -349,7 +349,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             vault_kind, vault_load, vault_save, vault_destroy, open_external,
             open_login_window, collect_source, collect_result, collect_progress,
-            apply_app_update
+            apply_app_update, download_update_zip
         ])
         .run(tauri::generate_context!())
         .expect("MagnetHub 起動失敗");
@@ -438,4 +438,51 @@ fn apply_app_update(app: tauri::AppHandle, window: WebviewWindow, zip_base64: St
         let _ = (app, zip_base64);
         Err("このOSではアプリ単体更新に未対応です".into())
     }
+}
+
+// ---------- 更新 zip の取得（ホスト側） ----------
+// WebView の fetch は GitHub Releases ダウンロードに CORS ヘッダが無く失敗するため、
+// curl で取得して base64 で画面へ返す。取得先は配布リポジトリのみ。検証は画面側。
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let n = ((chunk[0] as u32) << 16)
+            | ((*chunk.get(1).unwrap_or(&0) as u32) << 8)
+            | (*chunk.get(2).unwrap_or(&0) as u32);
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+#[tauri::command]
+fn download_update_zip(window: WebviewWindow, url: String) -> Result<String, String> {
+    main_only(&window)?;
+    const PREFIXES: [&str; 2] = [
+        "https://github.com/NoobChanKawaii/MagnetHub/",
+        "https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/",
+    ];
+    if !PREFIXES.iter().any(|p| url.starts_with(p)) {
+        return Err("許可されていない取得先です".into());
+    }
+    let tmp = std::env::temp_dir().join(format!("magnethub-dl-{}.zip", std::process::id()));
+    #[cfg(target_os = "windows")]
+    let curl = "curl.exe";
+    #[cfg(not(target_os = "windows"))]
+    let curl = "/usr/bin/curl";
+    let status = Command::new(curl)
+        .args(["-fsSL", "--max-time", "180", "--max-filesize", "104857600", "-o"])
+        .arg(&tmp).arg(&url)
+        .status().map_err(|_| "更新データを取得できません".to_string())?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("更新データの取得に失敗しました".into());
+    }
+    let data = std::fs::read(&tmp).map_err(|_| "更新データを読めません".to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    if data.len() < 4 || &data[..2] != b"PK" { return Err("更新データが壊れています".into()); }
+    Ok(base64_encode(&data))
 }

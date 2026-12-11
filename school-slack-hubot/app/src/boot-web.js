@@ -40,11 +40,17 @@ try {
     document.body.appendChild(bar);
     return bar;
   };
+  let bar = null;
   const r = await checkAndApplyAppUpdate({
-    onStatus: (v) => showBar(`MagnetHub の新しい版（v${v}）に更新しています…自動で再起動します。`),
+    onStatus: (v) => { bar = showBar(`MagnetHub の新しい版（v${v}）に更新しています…自動で再起動します。`); },
   });
-  if (r.status === 'unsupported' && r.version) {
-    const bar = showBar(`MagnetHub の新しい版（v${r.version}）があります。`);
+  // 失敗・未対応は必ず表示を変えて閉じられるようにする（「更新しています…」のまま止めない）
+  if (r.status !== 'applying' && (bar || r.version)) {
+    bar = bar || showBar('');
+    bar.textContent = r.status === 'error'
+      ? `MagnetHub の更新に失敗しました（v${r.version ?? '?'}）。次回起動時に再試行します。クリックで閉じる`
+      : `MagnetHub の新しい版（v${r.version}）があります。クリックで閉じる`;
     bar.style.cursor = 'pointer'; bar.title = 'クリックで閉じる'; bar.onclick = () => bar.remove();
+    setTimeout(() => bar.remove(), 20000);
   }
 } catch { /* オフライン等は無視（次回起動時に再試行） */ }
