@@ -41,11 +41,21 @@ export const UNAVAILABLE_MESSAGE = 'この端末では自動収集の取得部�
  * runCheck(reason) を作る。fetchers に無い/無効なソースは収集せず、理由を state.status に残す。
  * 有効ソースが1つも無ければ {ok:false,error:'not-configured'}（通知・項目は作らない）。
  */
+/** 1回の定期チェックの上限。取得層が応答しないまま固まっても、この時間で打ち切って次の周期を動かす。 */
+export const MAX_RUN_MS = 5 * 60e3;
+
 export function createRunCheck({ store, fetchers = {}, opt = {} }) {
   let running = null;
+  const maxRunMs = Number.isFinite(opt.maxRunMs) && opt.maxRunMs > 0 ? opt.maxRunMs : MAX_RUN_MS;
   const runCheck = function runCheck(reason = 'manual') {
     if (running) return running; // 定期と手動とログイン直後の重なり防止
-    running = (async () => {
+    let timer = null;
+    const inner = (async () => {
+      // 試行時刻を先に残す（固まった・失敗した回も「最終チェック」に出す。止まっていれば画面で分かる）
+      try {
+        const st0 = (await store.get('state').catch(() => null)) ?? {};
+        await store.set('state', { ...st0, lastAttemptAt: opt.nowIso ?? new Date().toISOString() });
+      } catch { /* 記録失敗でも収集は続ける */ }
       const cfg = await loadCollectConfig(store);
       const unavailable = SOURCES.filter(s => cfg.enabled[s] && typeof fetchers[s] !== 'function');
       const collectors = SOURCES
@@ -70,7 +80,13 @@ export function createRunCheck({ store, fetchers = {}, opt = {} }) {
       }
       const digest = await maybeMorningDigest(store).catch(() => null);
       return { ok: true, reason, status, newImportant: r.notifications.length, notifications: r.notifications.length, lastRunAt: r.lastRunAt, digest: digest?.count ?? 0 };
-    })().finally(() => { running = null; });
+    })();
+    // 打ち切り: 固まった回が running を握り続けると、以後の定期チェックが永久に「実行中」で飛ばされる
+    const limit = new Promise((_, reject) => {
+      timer = setTimeout(() => { const e = new Error('run-timeout'); e.code = 'run-timeout'; reject(e); }, maxRunMs);
+
+    });
+    running = Promise.race([inner, limit]).finally(() => { clearTimeout(timer); running = null; });
     return running;
   };
   Object.defineProperty(runCheck, 'running', { get: () => running !== null });
@@ -95,13 +111,20 @@ function collectError(code, detail) {
   return e;
 }
 
-export function tauriFetchers(env = globalThis) {
+/** collect_source の応答待ち上限（Rust 側の時間切れ 90 秒＋余裕） */
+export const COLLECT_INVOKE_TIMEOUT_MS = 150e3;
+
+export function tauriFetchers(env = globalThis, { timeoutMs = COLLECT_INVOKE_TIMEOUT_MS } = {}) {
   const invoke = env.__TAURI__?.core?.invoke;
   if (typeof invoke !== 'function') return null;
   const make = (source) => async () => {
-    let r;
-    // アプリ内通信自体の失敗（権限拒否等）。Tauri のエラー文は出さず理由コードだけ
-    try { r = await invoke('collect_source', { source }); } catch { throw collectError('ipc'); }
+    let r, timer = null;
+    // アプリ内通信自体の失敗（権限拒否等）。Tauri のエラー文は出さず理由コードだけ。
+    // Rust 側は 90 秒で必ず返すが、応答が届かない場合に備えて画面側でも打ち切る（定期チェックを止めない）
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(collectError('timeout', 'host-no-reply')), timeoutMs); });
+    try { r = await Promise.race([invoke('collect_source', { source }), limit]); }
+    catch (e) { throw e?.code === 'timeout' ? e : collectError('ipc'); }
+    finally { clearTimeout(timer); }
     if (r?.loginRequired) return { loginRequired: true };
     if (r?.error) throw collectError(r.error, r.detail ?? (r.stage ? 'stage:' + r.stage : undefined));
     return { items: Array.isArray(r?.items) ? r.items : [], unreadSnapshot: r?.unreadSnapshot === true };

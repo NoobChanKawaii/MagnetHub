@@ -613,6 +613,8 @@
           '<span class="src-stat-d">最終取得 ' + h(last ? fmtTime(last) : (st.mode === "mock" ? "モックデータ" : "—")) + "</span>" +
           (hubSt.message && hubSt.state !== "ok" ? '<span class="src-stat-d">' + h(hubSt.message) + "</span>" : "") +
           (hubSt.state === "login-required" && window.magnetHub && window.magnetHub.openLogin ? '<button class="btn sm primary" type="button" data-login="' + h(src) + '">' + h(SOURCE[src] || src) + "にログイン</button>" : "") +
+          // 取得失敗（想定外ページ・読み取り失敗・時間切れ）はセッション切れのこともあるので、再ログインの導線も出す
+          (hubSt.state === "failed" && ["host", "extract", "timeout", "unknown"].includes(hubSt.reason) && window.magnetHub && window.magnetHub.openLogin ? '<button class="btn sm" type="button" data-login="' + h(src) + '">' + h(SOURCE[src] || src) + "に再ログイン</button>" : "") +
           "</a>";
       }).join("") +
       "</div></div></section>" +

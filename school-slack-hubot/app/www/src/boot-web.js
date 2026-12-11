@@ -3,54 +3,90 @@ import { bootApp, showLoginGate, lockAppScreen, unlockAppScreen, startAutoCollec
 import { installTauriHost } from './pc-host.js';
 import { LOGIN_GATE_EVERY_LAUNCH } from './session.js';
 
-lockAppScreen(); // 最初は専用ログイン画面のみ（ダッシュボードを先に出さない）
-try {
-  await installTauriHost(); // PC版(Tauri)のみ Keychain/DPAPI vault を注入
-  const { api, check } = await bootApp();
-  const r = await api.handle('/api/session', { method: 'GET' });
-  const fresh = !r?.session;
-  // リリース版: ログイン済みならログイン画面を出さずダッシュボード直行（未ログイン時のみ専用ログイン画面）
-  if (fresh || LOGIN_GATE_EVERY_LAUNCH) await showLoginGate(api, globalThis);
-  else unlockAppScreen();
-  // ログイン直後（または起動時）に即時1回＋定期チェックを開始。結果は magnethub:collected で画面へ
-  const auto = startAutoCollect(check, globalThis, { reason: fresh ? 'login' : 'app-open' });
-  // アプリ内ログイン窓で Slack / N Lobby のログインが終わったら、その場でもう1回収集
-  globalThis.__TAURI__?.event?.listen?.('mh-login-step', (e) => { if (e?.payload?.target !== 'google') auto.runNow('login-step'); });
-} catch (e) {
-  // 鍵・個人情報を含めない（エラー種別だけ）
-  console.warn('MagnetHub: 端末内処理を開始できません', e?.name ?? 'Error');
-  const d = document.createElement('div'); d.className = 'login-gate';
-  d.innerHTML = '<section class="card" style="width:min(440px,94vw)"><div class="card-b"><p class="note">起動に失敗しました。アプリを再起動してください。</p></div></section>';
-  document.body.appendChild(d);
+// アプリ単体自動更新: 起動直後に（ログイン画面の手前でも）確認し、署名・ハッシュ検証済みの新版があれば
+// 入れ替えて再起動する（コマンド実行・再ダウンロード不要。個人情報は送らない）。
+// ログイン待ち・収集の後ろに置くと、ログインや収集に不具合がある版から抜け出せないため先に走らせる。
+// 失敗時は理由を出して閉じられるようにし、次回起動時に再試行する（「更新しています…」のまま止めない）。
+export function showUpdateBar(doc, text) {
+  const bar = doc.createElement('div');
+  bar.className = 'mh-update-bar';
+  bar.setAttribute('role', 'status');
+  bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:9999;max-width:min(680px,94vw);'
+    + 'background:rgba(10,30,22,.94);color:#eafff3;padding:12px 18px;border-radius:18px;'
+    + 'font-size:14px;line-height:1.5;box-shadow:0 8px 30px rgba(0,0,0,.35)';
+  bar.textContent = text;
+  doc.body.appendChild(bar);
+  return bar;
 }
-const s = document.createElement('script');
-s.src = './app.js';
-document.body.appendChild(s);
-
-// アプリ単体自動更新: 起動時に確認し、署名・ハッシュ検証済みの新版があれば
-// そのまま入れ替えて再起動する（コマンド実行・再ダウンロード不要。個人情報は送らない）。
-try {
-  const { checkAndApplyAppUpdate } = await import('./app-updater.js');
-  const showBar = (text) => {
-    const bar = document.createElement('div');
-    bar.textContent = text;
-    bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:9999;'
-      + 'background:rgba(10,30,22,.92);color:#eafff3;padding:12px 18px;border-radius:999px;'
-      + 'font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)';
-    document.body.appendChild(bar);
-    return bar;
-  };
+/** 結果を表示に反映（テスト可能な純関数部分）。戻り値: 表示文 or null（表示不要） */
+export function updateResultText(r) {
+  if (!r || r.status === 'applying' || r.status === 'up-to-date') return null;
+  if (r.status === 'error') return `MagnetHub の更新に失敗しました${r.version ? `（v${r.version}）` : ''}: ${r.message || '理由不明'}。次回起動時に再試行します。`;
+  if (r.status === 'unsupported' && r.version) return `MagnetHub の新しい版（v${r.version}）があります。`;
+  return null;
+}
+export async function runAppUpdate(env = globalThis) {
+  const doc = env.document;
   let bar = null;
-  const r = await checkAndApplyAppUpdate({
-    onStatus: (v) => { bar = showBar(`MagnetHub の新しい版（v${v}）に更新しています…自動で再起動します。`); },
-  });
-  // 失敗・未対応は必ず表示を変えて閉じられるようにする（「更新しています…」のまま止めない）
-  if (r.status !== 'applying' && (bar || r.version)) {
-    bar = bar || showBar('');
-    bar.textContent = r.status === 'error'
-      ? `MagnetHub の更新に失敗しました（v${r.version ?? '?'}）。次回起動時に再試行します。クリックで閉じる`
-      : `MagnetHub の新しい版（v${r.version}）があります。クリックで閉じる`;
-    bar.style.cursor = 'pointer'; bar.title = 'クリックで閉じる'; bar.onclick = () => bar.remove();
-    setTimeout(() => bar.remove(), 20000);
+  let r;
+  try {
+    const { checkAndApplyAppUpdate } = await import('./app-updater.js');
+    r = await checkAndApplyAppUpdate({
+      onStatus: (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${v}）に更新しています…自動で再起動します。`); },
+    });
+  } catch { r = { status: 'error', reason: 'error', message: '更新を確認できませんでした' }; }
+  // 診断用に結果の種類だけ残す（個人情報なし）
+  try { env.localStorage?.setItem('mh_update_last', JSON.stringify({ at: new Date().toISOString(), status: r.status, reason: r.reason ?? null, version: r.version ?? null })); } catch { /* 無視 */ }
+  const text = updateResultText(r);
+  if (!text) { if (r.status !== 'applying' && bar) bar.remove(); return r; }
+  // 署名・通信の失敗で新版の有無すら分からない時は、利用者の操作が要らないので静かに次回へ
+  if (r.status === 'error' && !r.version && !bar) return r;
+  bar = bar || showUpdateBar(doc, '');
+  bar.textContent = text + ' ';
+  if (r.reason === 'app-management' && env.__TAURI__?.core?.invoke) {
+    const b = doc.createElement('button');
+    b.type = 'button'; b.textContent = '設定を開く';
+    b.style.cssText = 'margin-left:8px;padding:4px 10px;border-radius:999px;border:0;cursor:pointer';
+    b.onclick = (ev) => { ev.stopPropagation(); env.__TAURI__.core.invoke('open_update_settings').catch(() => {}); };
+    bar.appendChild(b);
   }
-} catch { /* オフライン等は無視（次回起動時に再試行） */ }
+  const x = doc.createElement('button');
+  x.type = 'button'; x.textContent = '閉じる'; x.setAttribute('aria-label', '閉じる');
+  x.style.cssText = 'margin-left:8px;padding:4px 10px;border-radius:999px;border:0;cursor:pointer';
+  x.onclick = () => bar.remove();
+  bar.appendChild(x);
+  if (r.reason !== 'app-management') setTimeout(() => bar.remove(), 30000);
+  return r;
+}
+
+const isEntry = typeof document !== 'undefined' && !globalThis.__MH_NO_AUTOBOOT__;
+if (isEntry) {
+  const updating = runAppUpdate(globalThis).catch(() => {});
+  lockAppScreen(); // 最初は専用ログイン画面のみ（ダッシュボードを先に出さない）
+  try {
+    await installTauriHost(); // PC版(Tauri)のみ Keychain/DPAPI vault を注入
+    const { api, check } = await bootApp();
+    const r = await api.handle('/api/session', { method: 'GET' });
+    const fresh = !r?.session;
+    // リリース版: ログイン済みならログイン画面を出さずダッシュボード直行（未ログイン時のみ専用ログイン画面）
+    if (fresh || LOGIN_GATE_EVERY_LAUNCH) await showLoginGate(api, globalThis);
+    else unlockAppScreen();
+    // ログイン直後（または起動時）に即時1回＋定期チェックを開始。結果は magnethub:collected で画面へ
+    const auto = startAutoCollect(check, globalThis, { reason: fresh ? 'login' : 'app-open' });
+    const ev = globalThis.__TAURI__?.event;
+    // アプリ内ログイン窓で Slack / N Lobby のログインが終わったら、その場でもう1回収集
+    ev?.listen?.('mh-login-step', (e) => { if (e?.payload?.target !== 'google') auto.runNow('login-step'); });
+    // ホストの心拍（30秒ごと）: 窓が隠れて WebView のタイマーが止まっても定期チェックを進める
+    ev?.listen?.('mh-heartbeat', () => { void auto.scheduler.tickIfDue(); });
+  } catch (e) {
+    // 鍵・個人情報を含めない（エラー種別だけ）
+    console.warn('MagnetHub: 端末内処理を開始できません', e?.name ?? 'Error');
+    const d = document.createElement('div'); d.className = 'login-gate';
+    d.innerHTML = '<section class="card" style="width:min(440px,94vw)"><div class="card-b"><p class="note">起動に失敗しました。アプリを再起動してください。</p></div></section>';
+    document.body.appendChild(d);
+  }
+  const s = document.createElement('script');
+  s.src = './app.js';
+  document.body.appendChild(s);
+  await updating;
+}

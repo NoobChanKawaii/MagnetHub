@@ -1,7 +1,7 @@
 // UI 起動時の最小結線: 鍵（OS 安全領域）→ 暗号化ストア → local-api（pipeline の判定）→ fetch ブリッジ。
 // 画面（www/app.js・HTML・CSS）は一切変更しない。外部送信なし。
 import { SecureStore } from './secure-store.js';
-import { createLocalApi, installFetchBridge, WIPE_CONFIRM } from './local-api.js';
+import { createLocalApi, installFetchBridge, WIPE_CONFIRM, STALE_MS } from './local-api.js';
 import { platformKeyProvider } from './key-provider.js';
 import { createRunCheck, webviewFetchers, tauriFetchers, consumePendingCheck } from './run-check.js';
 import { Scheduler, MIN_INTERVAL_MS } from './scheduler.js';
@@ -188,7 +188,7 @@ export async function bootApp({ env = globalThis, keyProvider, storage, runCheck
   await store.init();
   // 実収集: 明示注入が無ければ WebView プラグイン取得で結線（有効ソースは collect_config 次第）
   const check = runCheck ?? createRunCheck({ store, fetchers: webviewFetchers(env) ?? tauriFetchers(env) ?? {} });
-  const api = createLocalApi({ store, runCheck: check });
+  const api = createLocalApi({ store, runCheck: check, staleMs: env.Capacitor ? STALE_MS.android : STALE_MS.pc });
   // 定期実行が残した要チェックがあれば起動時に1回回す（失敗しても起動は止めない）
   consumePendingCheck(env).then(p => { if (p) return check('periodic'); }).catch(() => {});
   const uninstall = installFetchBridge(api, env);
