@@ -1,6 +1,6 @@
 name: mac-app
 # Mac用 MagnetHub.app をビルドして Releases に置く。
-# 利用者は MagnetHub.app.zip を解凍して MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけ。
+# 利用者は MagnetHub.app.zip を解凍して MagnetHub.app を「アプリケーション」へ入れるだけ。
 # 以後の更新はアプリ単体（起動時に署名・ハッシュ検証して自動入替＋再起動）。コマンド不要。
 # push では走らせない（アセットが変わると署名済み manifest のハッシュと合わなくなるため手動実行のみ）。
 on:
@@ -48,3 +48,14 @@ jobs:
             gh release create "$TAG" --title "MagnetHub $TAG" \
               --notes "Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
           gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber
+      - name: Put app zip in repo (raw URL for in-app update)
+        # 旧版アプリは WebView fetch で取得するため CORS 可の raw.githubusercontent.com が必要。
+        # Releases ダウンロードは CORS ヘッダが無く fetch が必ず失敗する (v29-v30 の停止原因)。
+        run: |
+          mkdir -p release
+          cp MagnetHub.app.zip release/MagnetHub.app.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add release/MagnetHub.app.zip
+          git diff --cached --quiet || git commit -m "MagnetHub.app.zip v$(tr -d ' \n' < version.txt) (in-app update)"
+          git push
