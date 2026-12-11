@@ -1,71 +1,35 @@
 name: release-zip
-
+# 配布用zipをGitHub Releasesに置く。Code ZIPは実行権限が落ちて
+# .commandがpermission deniedになるため、公式ダウンロードはReleaseアセット。
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to package (for example v1.0.1). Leave empty to use the current ref name."
-        required: false
-        type: string
-
 permissions:
   contents: write
-
 jobs:
-  release-zip:
+  release:
     runs-on: ubuntu-latest
     steps:
-      - name: Resolve release tag
-        id: release
-        shell: bash
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
+      - uses: actions/checkout@v4
+      - name: Build release zip (exec bits preserved)
         run: |
-          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
-          if [ -z "$tag" ]; then
-            echo "Release tag is empty." >&2
-            exit 1
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.release.outputs.tag }}
-
-      - name: Build extension zip
-        shell: bash
+          base64 -d release/MagnetHub-PC.zip.b64 > MagnetHub-PC.zip
+          python3 - <<'PY'
+          import zipfile, sys
+          z = zipfile.ZipFile("MagnetHub-PC.zip")
+          bad = [i.filename for i in z.infolist()
+                 if i.filename.endswith(".command") and not (i.external_attr >> 16) & 0o100]
+          print("command files:", [i.filename for i in z.infolist() if i.filename.endswith(".command")])
+          sys.exit(1 if bad else 0)
+          PY
+          sha256sum MagnetHub-PC.zip > MagnetHub-PC.zip.sha256
+      - name: Publish release asset
         env:
-          TAG: ${{ steps.release.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          mkdir -p dist
-          zip_name="MagnetHub-${TAG}.zip"
-          # Chrome ウェブストア提出用: ルートに manifest.json が来るよう中身だけを zip する
-          zip -r "dist/${zip_name}" \
-            manifest.json \
-            background.js \
-            content.js \
-            popup.html \
-            popup.js \
-            popup.css \
-            icons \
-            -x "*.DS_Store"
-          ls -lh dist
-
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: MagnetHub-${{ steps.release.outputs.tag }}
-          path: dist/*.zip
-          if-no-files-found: error
-
-      - name: Attach zip to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.release.outputs.tag }}
-          files: dist/*.zip
-          fail_on_unmatched_files: true
+          TAG="v$(tr -d ' \n' < version.txt)"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "MagnetHub $TAG" \
+              --notes "ダウンロードは MagnetHub-PC.zip です（Code ZIPは実行権限が落ちるため使わないでください）。解凍して アプリを作る-Mac.command / アプリを作る-Windows.bat をダブルクリックしてください。"
+          gh release upload "$TAG" MagnetHub-PC.zip MagnetHub-PC.zip.sha256 --clobber
