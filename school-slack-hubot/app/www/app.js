@@ -435,6 +435,7 @@
           return;
         }
         if (ev.target.closest("a")) return;
+        if (ev.target.closest(".acts")) return; // ボタン周りの誤爆で元の投稿へ飛ばない
         setCursor(idx, false);
         if (clickDetail()) openItem(it); else openSlack(it);
       } catch (e) { toast(e.message, "error"); }

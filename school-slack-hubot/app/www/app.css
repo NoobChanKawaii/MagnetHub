@@ -2631,3 +2631,9 @@ html.paused .nature-slide { transition: none !important; }
 .row .body.brief .bf-todo { padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--text) 8%, transparent); font-size: .92em; }
 
 .btn-flex { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 要る/要らない等の行アクション: 大きく、誤爆しない当たり判定 */
+.row .side .acts { gap: 6px; padding: 6px; margin: -6px; }
+.row .side .acts .btn.icon { width: 44px; height: 40px; min-width: 44px; border-radius: 14px; }
+.row .side .acts .btn.icon svg { width: 20px; height: 20px; }
+.row .side .acts .btn.fb-up, .row .side .acts .btn.fb-down { width: 52px; min-width: 52px; }
