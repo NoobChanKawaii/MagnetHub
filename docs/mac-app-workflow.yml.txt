@@ -18,11 +18,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Build MagnetHub.app (universal)
         working-directory: school-slack-hubot/app
         run: |
           npm ci
           npm run sync-www
+          # アイコン一式（32x32.png / 128x128.png / 128x128@2x.png / icon.icns / icon.ico）は
+          # バイナリのためリポジトリに置けず、ビルド時に生成する（tauri.conf.json の bundle.icon 参照）。
+          python3 -m pip install --quiet pillow
+          python3 tools/make-icons.py
+          ls -l src-tauri/icons
           npm run tauri build -- --target universal-apple-darwin --bundles app
       - name: Zip app (ditto, structure preserved)
         run: |
