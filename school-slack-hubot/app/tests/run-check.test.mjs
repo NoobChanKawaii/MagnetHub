@@ -17,11 +17,10 @@ async function fixture() {
 const NOW = '2026-12-11T06:00:00+09:00';
 const ts = Math.floor(Date.parse(NOW) / 1000);
 
-test('runCheck: 未設定では収集せず項目も作らない', async () => {
+test('runCheck: 未設定でも標準で全ソース収集する', async () => {
   const { store } = await fixture();
   const r = await createRunCheck({ store, fetchers: { slack: async () => [{ id: '1', title: 'x' }] } })();
-  assert.equal(r.ok, false); assert.equal(r.error, 'not-configured');
-  assert.equal(await store.get('items'), null);
+  assert.equal(r.ok, true); assert.equal(r.status.slack.count, 1);
 });
 
 test('runCheck: 有効ソースのみ収集→暗号化保存、無効ソースは呼ばない', async () => {

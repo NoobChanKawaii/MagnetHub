@@ -30,7 +30,7 @@ export async function maybeMorningDigest(store, now = new Date()) {
 export async function loadCollectConfig(store) {
   const c = (await store.get('collect_config')) ?? {};
   const enabled = {};
-  for (const s of SOURCES) enabled[s] = c.enabled?.[s] === true;
+  for (const s of SOURCES) enabled[s] = c.enabled?.[s] !== false; // 標準で全ソースオン（明示オフのみ止める）
   return { enabled, nlobbyHost: typeof c.nlobbyHost === 'string' && c.nlobbyHost ? c.nlobbyHost : 'nlobby.nnn.ed.jp' };
 }
 

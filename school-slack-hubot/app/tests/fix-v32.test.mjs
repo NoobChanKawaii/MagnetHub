@@ -321,7 +321,7 @@ test('v32 Rust ホスト単体テスト（rustc がある環境のみ）: SHA-25
 
 test('v32 版数一式が一致（version.txt / update-keys / tauri.conf / publish / www）', () => {
   const v = read('../../version.txt').trim();
-  assert.equal(v, '32');
+  assert.match(v, /^(3[2-9]|[4-9]\d)$/);
   assert.equal(APP_VERSION, v);
   assert.equal(JSON.parse(read('../src-tauri/tauri.conf.json')).version, `${v}.0.0`);
   assert.equal(read('../../publish/version.txt').trim(), v);

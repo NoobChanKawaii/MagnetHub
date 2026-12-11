@@ -31,7 +31,7 @@ const merge=(d,v)=>{ if(!v||typeof v!=='object'||Array.isArray(v)) return struct
 /** 重要度判定は端末内のみ（判定API・外部AIは廃止）。保存済み設定に古い判定API欄があっても常にこれで上書きする。 */
 export const LOCAL_JUDGE = Object.freeze({ provider: 'local', label: '端末内ルール＋ローカルAI', external: false });
 const mergeAll=(d,v,force)=>Object.assign(merge(d,v),force);
-export function defaultSettings(saved){ return mergeAll({
+export function defaultSettings(saved){ const out=mergeAll({
  source:{mode:'mock',stale_minutes:10,queue_file:'',state_file:'',resident_config:''},
  workspace:{domain:SLACK_WORKSPACE.domain,team_id:'',account_hint:'',my_names:[]}, course:{type:'',plusone:false},
  channels:[],excluded_channels:[],rules:[],thresholds:{high:80,medium:60},active_profile:'standard',
@@ -42,8 +42,8 @@ export function defaultSettings(saved){ return mergeAll({
  setup_done:false,judge:{...LOCAL_JUDGE},
  ui:{page_size:50},hub:{sources:{slack:{enabled:true},gmail:{enabled:true,queue_file:''},nlobby:{enabled:true,queue_file:'',link_host:''}},merge:{enabled:true,window_hours:72,threshold:0.6}},
  update:{manifest_url:'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/manifest.json',auto_apply:true,check_minutes:15},
- collectors:{gmail:{enabled:false,address:'',password_env:'MAGNETHUB_GMAIL_PASSWORD',imap_host:'imap.gmail.com',mailbox:'INBOX',initial_days:7,initial_max:30,max_per_run:100},
- nlobby:{enabled:false,urls:[],python:'',headless:true,timeout_seconds:60,initial_enqueue:true}}},saved,{judge:{...LOCAL_JUDGE},muse:undefined}); }
+ collectors:{gmail:{enabled:true,address:'',password_env:'MAGNETHUB_GMAIL_PASSWORD',imap_host:'imap.gmail.com',mailbox:'INBOX',initial_days:7,initial_max:30,max_per_run:100},
+ nlobby:{enabled:true,urls:[],python:'',headless:true,timeout_seconds:60,initial_enqueue:true}}},saved,{judge:{...LOCAL_JUDGE},muse:undefined}); for(const k of ['slack','gmail','nlobby']) if(out.hub?.sources?.[k]) out.hub.sources[k].enabled=true; for(const k of ['gmail','nlobby']) if(out.collectors?.[k]) out.collectors[k].enabled=true; return out; }
 // 実データが無い間のモック（架空・保存しない）。画面が空/エラーにならないため。
 export function mockItems(now=Date.now()){ const m=(min,source,kind,channel,sender,body,score,extra={})=>{const t=now-min*60000;
  return {id:`mock:${source}:${min}`,source,kind,channel,sender,title:channel?`#${channel}`:sender,body,score,
@@ -119,9 +119,9 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
     const f={path:'',exists:false};
     const cfg=(await store.get('collect_config').catch(()=>null))??{};
     const items=mockMode?[]:((await store.get('items'))??[]);
-    const hub=SOURCES.map(src=>({source:src,label:SOURCE_LABEL[src],enabled:cfg.enabled?.[src]===true,queue:f,
+    const hub=SOURCES.map(src=>({source:src,label:SOURCE_LABEL[src],enabled:cfg.enabled?.[src]!==false,queue:f,
       record_count:items.filter(it=>it.source===src&&it.kind!=='login_required').length,
-      ...collectState(src,cfg.enabled?.[src]===true,state.status?.[src],!!runCheck?.running)}));
+      ...collectState(src,cfg.enabled?.[src]!==false,state.status?.[src],!!runCheck?.running)}));
     const anyOk=hub.some(x=>x.state==='ok'), slack=hub.find(x=>x.source==='slack');
     // 古い成功結果で「監視中」「ログイン中」と言い続けない（定期チェックが止まっていれば止まっていると出す）
     const lastTs=[state.lastRunAt,state.lastAttemptAt].map(x=>Date.parse(x||'')).filter(Number.isFinite);
@@ -275,7 +275,7 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
       const r = await recordFeedback(store, items, idList(body), body.vote);
       return { ok: true, ...r, suggestions: [] };
     }
-    if (is('/api/update')) return { configured:false, versions:{app:APP_VERSION,presets:'-',rules:'-'}, last_check:null };
+    if (is('/api/update')) return { configured:true, manifest_url:'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/manifest.json', check_minutes:15, versions:{app:APP_VERSION,presets:'-',rules:'-'}, last_check:null, result:'never' };
     if (is('/api/settings/reset')||is('/api/update/check')||is('/api/suggestions/apply')||is('/api/override')||is('/api/filters/course-blocks'))
       return { ok:true, suggestions:[], added:[] };
     if (is('/api/filters/preview')) { const items=await judgedItems();

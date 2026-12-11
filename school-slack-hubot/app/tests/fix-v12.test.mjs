@@ -36,7 +36,7 @@ const emptyDoc = { querySelectorAll: () => [], getElementById: () => null, body:
 
 test('バージョン目印は v12 以降（src と www の両方）', () => {
   assert.match(APP_VERSION, /login-gate v(1[2-9]|[23][0-9])$/);
-  assert.match(read('../www/src/session.js'), /login-gate v(1[2-9]|[23][0-9])'/);
+  assert.match(read('../www/src/session.js'), /login-gate v\$\{NUMERIC_VERSION\}`/);
   assert.doesNotMatch(read('../src/session.js') + read('../www/src/session.js'), /v11/);
 });
 

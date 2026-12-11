@@ -25,8 +25,8 @@ const PHOTO = [
 ];
 
 test('バージョン目印は v17（src と www の両方）', () => {
-  assert.equal(APP_VERSION, '2026-12-11 login-gate v30');
-  assert.match(read('../www/src/session.js'), /login-gate v30'/);
+  assert.equal(APP_VERSION, '2026-12-11 login-gate v33');
+  assert.match(read('../www/src/session.js'), /login-gate v\$\{NUMERIC_VERSION\}`/);
 });
 
 test('3点形式: 何の連絡か／締切・日時／すること（写真の実例）', () => {
