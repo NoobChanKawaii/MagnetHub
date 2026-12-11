@@ -1,0 +1,42 @@
+name: mac-app
+# Mac用 MagnetHub.app をビルドして Releases に置く。
+# 利用者は MagnetHub.app.zip を解凍して MagnetHub.app を「アプリケーション」へ入れるだけ。
+# 以後の更新はアプリ単体（起動時に署名・ハッシュ検証して自動入替＋再起動）。コマンド不要。
+# push では走らせない（アセットが変わると署名済み manifest のハッシュと合わなくなるため手動実行のみ）。
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-mac-app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build MagnetHub.app (universal)
+        working-directory: school-slack-hubot/app
+        run: |
+          npm ci
+          npm run sync-www
+          npm run tauri build -- --target universal-apple-darwin --bundles app
+      - name: Zip app (ditto, structure preserved)
+        run: |
+          APP="school-slack-hubot/app/src-tauri/target/universal-apple-darwin/release/bundle/macos/MagnetHub.app"
+          test -f "$APP/Contents/MacOS/magnethub"
+          ditto -c -k --keepParent "$APP" MagnetHub.app.zip
+          shasum -a 256 MagnetHub.app.zip > MagnetHub.app.zip.sha256
+          cat MagnetHub.app.zip.sha256
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(tr -d ' \n' < version.txt)"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "MagnetHub $TAG" \
+              --notes "Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
+          gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber

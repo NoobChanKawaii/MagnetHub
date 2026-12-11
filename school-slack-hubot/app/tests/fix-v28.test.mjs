@@ -12,6 +12,6 @@ test('v28 要る/要らない誤爆防止と更新経路',()=>{
  assert.ok(sh.indexOf('self-update.mjs') < sh.indexOf('if [ -z "$UPDATED" ]'), '更新確認が先');
  assert.match(sh,/新しい版でアプリを作り直します/);
  // 版の一致
- assert.equal(read('../../version.txt').trim(),'28');
- assert.match(read('../src/update-keys.js'),/APP_VERSION = '28'/);
+ assert.equal(read('../../version.txt').trim(),'29');
+ assert.match(read('../src/update-keys.js'),/APP_VERSION = '29'/);
 });

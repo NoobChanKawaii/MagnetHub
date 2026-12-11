@@ -6,6 +6,6 @@
   "permissions": [
     "core:default",
     "allow-vault-kind", "allow-vault-load", "allow-vault-save", "allow-vault-destroy",
-    "allow-open-external", "allow-open-login-window", "allow-collect-source"
+    "allow-open-external", "allow-open-login-window", "allow-collect-source", "allow-apply-app-update"
   ]
 }

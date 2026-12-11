@@ -27,21 +27,24 @@ const s = document.createElement('script');
 s.src = './app.js';
 document.body.appendChild(s);
 
-// 新しい版の通知だけ（適用は起動ファイル側。個人情報は送らない・manifestのGETのみ）
+// アプリ単体自動更新: 起動時に確認し、署名・ハッシュ検証済みの新版があれば
+// そのまま入れ替えて再起動する（コマンド実行・再ダウンロード不要。個人情報は送らない）。
 try {
-  const { APP_VERSION, DEFAULT_MANIFEST_URL } = await import('./update-keys.js');
-  const m = await (await fetch(DEFAULT_MANIFEST_URL, { credentials: 'omit' })).json();
-  const newer = String(m?.version ?? '').split('.').map(Number)
-    .some((n, i) => n > (Number(APP_VERSION.split('.')[i]) || 0)
-      && String(m.version).split('.').slice(0, i).every((p, j) => Number(p) === (Number(APP_VERSION.split('.')[j]) || 0)));
-  if (newer) {
+  const { checkAndApplyAppUpdate } = await import('./app-updater.js');
+  const showBar = (text) => {
     const bar = document.createElement('div');
-    bar.textContent = `MagnetHub の新しい版（v${m.version}）があります。フォルダの「起動-Mac.command」を開くと自動で更新されます。`;
+    bar.textContent = text;
     bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:9999;'
       + 'background:rgba(10,30,22,.92);color:#eafff3;padding:12px 18px;border-radius:999px;'
-      + 'font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.35);cursor:pointer';
-    bar.title = 'クリックで閉じる';
-    bar.onclick = () => bar.remove();
+      + 'font-size:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)';
     document.body.appendChild(bar);
+    return bar;
+  };
+  const r = await checkAndApplyAppUpdate({
+    onStatus: (v) => showBar(`MagnetHub の新しい版（v${v}）に更新しています…自動で再起動します。`),
+  });
+  if (r.status === 'unsupported' && r.version) {
+    const bar = showBar(`MagnetHub の新しい版（v${r.version}）があります。`);
+    bar.style.cursor = 'pointer'; bar.title = 'クリックで閉じる'; bar.onclick = () => bar.remove();
   }
-} catch { /* オフライン等は無視 */ }
+} catch { /* オフライン等は無視（次回起動時に再試行） */ }

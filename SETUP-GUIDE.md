@@ -9,7 +9,7 @@ MagnetHub は、学校の **Slack・Gmail・N Lobby** の連絡を、同じ学�
   ログイン状態・連絡内容・設定をサーバーに預けることはありません。
 - フィルターのプリセットと判定ルールは **遠隔アップデート** の仕組みで最新にできます（→ 5章）。
   アプリ本体の更新は APK / PC配布物の差し替えで行います。サーバーは配布・遠隔アップデートのみで、個人情報は通りません。
-- **ダウンロードは [Releases](https://github.com/NoobChanKawaii/MagnetHub/releases) の MagnetHub-PC.zip** です。GitHubの「Code → Download ZIP」は実行権限が落ちて `permission denied` になるため使わないでください。Release版は解凍してダブルクリックするだけです（chmod不要）。
+- **Mac は [Releases](https://github.com/NoobChanKawaii/MagnetHub/releases) の MagnetHub.app.zip** を解凍し、MagnetHub.app を「アプリケーション」へ入れて開くだけです。以後の更新はアプリ単体で自動（起動時に確認→入替→再起動）で、コマンド実行・再ダウンロードは不要です。Windows / ソースからは MagnetHub-PC.zip を使ってください（「Code → Download ZIP」は実行権限が落ちるため不可）。
 - デザイン: 大自然背景ローテーション、Liquid Glass風UI、ダーク基準、背景ぼかしなし。
 
 > **利用前に**: 利用の前に、学校のルール（Slack などの利用ポリシー）を確認してください。

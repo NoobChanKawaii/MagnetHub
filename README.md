@@ -12,7 +12,9 @@
 
 ## ダウンロード（重要）
 
-[Releases](https://github.com/NoobChanKawaii/MagnetHub/releases) の **MagnetHub-PC.zip** をダウンロードしてください。
-GitHubの「Code → Download ZIP」は実行権限が落ちて `アプリを作る-Mac.command` が
-`permission denied` になるため、使わないでください。Release版zipは実行権限付きで、
-解凍してダブルクリックするだけで開けます（chmod不要）。
+**Mac**: [Releases](https://github.com/NoobChanKawaii/MagnetHub/releases) の **MagnetHub.app.zip** を
+解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。
+以後の更新はアプリ単体で自動（起動時に確認→入替→再起動）。コマンド実行・再ダウンロードは不要です。
+
+**Windows / ソースから**: Releases の **MagnetHub-PC.zip** を使ってください。
+GitHubの「Code → Download ZIP」は実行権限が落ちて `permission denied` になるため使わないでください。

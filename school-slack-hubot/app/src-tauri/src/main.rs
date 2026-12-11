@@ -348,8 +348,94 @@ fn main() {
         .manage(Pending::default())
         .invoke_handler(tauri::generate_handler![
             vault_kind, vault_load, vault_save, vault_destroy, open_external,
-            open_login_window, collect_source, collect_result, collect_progress
+            open_login_window, collect_source, collect_result, collect_progress,
+            apply_app_update
         ])
         .run(tauri::generate_context!())
         .expect("MagnetHub 起動失敗");
+}
+
+// ---------- アプリ単体自動更新（macOS）: 署名・ハッシュ検証済み zip を受け取り .app を入れ替えて再起動 ----------
+// 検証（Ed25519 署名＋SHA-256）は画面側（src/app-updater.js）が済ませたものだけがここに来る。
+// コマンド実行・再ダウンロードは不要。失敗時は現行版をそのまま残す（入れ替え前なら無傷、途中なら戻す）。
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut table = [255u8; 256];
+    for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".iter().enumerate() {
+        table[*c as usize] = i as u8;
+    }
+    let bytes: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if bytes.len() % 4 != 0 { return None; }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks(4) {
+        let mut vals = [0u8; 4];
+        let mut pad = 0;
+        for (i, b) in chunk.iter().enumerate() {
+            if *b == b'=' { pad += 1; } else {
+                if pad > 0 || table[*b as usize] == 255 { return None; }
+                vals[i] = table[*b as usize];
+            }
+        }
+        if pad > 2 { return None; }
+        let n = ((vals[0] as u32) << 18) | ((vals[1] as u32) << 12) | ((vals[2] as u32) << 6) | vals[3] as u32;
+        out.push((n >> 16) as u8);
+        if pad < 2 { out.push((n >> 8) as u8); }
+        if pad < 1 { out.push(n as u8); }
+    }
+    Some(out)
+}
+
+#[tauri::command]
+fn apply_app_update(app: tauri::AppHandle, window: WebviewWindow, zip_base64: String, version: String) -> Result<(), String> {
+    main_only(&window)?;
+    if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err("不正なバージョンです".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::path::PathBuf;
+        let zip = base64_decode(&zip_base64).ok_or("更新データが壊れています")?;
+        if zip.len() < 4 || &zip[..2] != b"PK" { return Err("更新データが壊れています".into()); }
+        let exe = std::env::current_exe().map_err(|_| "アプリの場所が分かりません".to_string())?;
+        // .../MagnetHub.app/Contents/MacOS/magnethub → .../MagnetHub.app
+        let app_root: PathBuf = exe.ancestors().nth(3).map(|p| p.to_path_buf())
+            .filter(|p| p.extension().map(|e| e == "app").unwrap_or(false))
+            .ok_or("アプリ形式で起動していないため自動更新できません")?;
+        let tmp = std::env::temp_dir().join(format!("magnethub-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(|_| "一時フォルダを作れません".to_string())?;
+        let zip_path = tmp.join("update.zip");
+        std::fs::write(&zip_path, &zip).map_err(|_| "更新データを置けません".to_string())?;
+        let status = Command::new("/usr/bin/ditto")
+            .args(["-x", "-k"]).arg(&zip_path).arg(&tmp)
+            .status().map_err(|_| "展開できません".to_string())?;
+        if !status.success() { return Err("展開に失敗しました".into()); }
+        let new_app = tmp.join("MagnetHub.app");
+        if !new_app.join("Contents/MacOS/magnethub").is_file() {
+            return Err("更新データにアプリが含まれていません".into());
+        }
+        // 入れ替え: 現行を退避 → 新版を置く（失敗したら戻す）→ 新版を開いて終了
+        let backup = app_root.with_extension("app.old");
+        let _ = std::fs::remove_dir_all(&backup);
+        std::fs::rename(&app_root, &backup).map_err(|_| "アプリを入れ替えられません（権限）".to_string())?;
+        let placed = Command::new("/usr/bin/ditto").arg(&new_app).arg(&app_root)
+            .status().map(|s| s.success()).unwrap_or(false);
+        if !placed || !app_root.join("Contents/MacOS/magnethub").is_file() {
+            let _ = std::fs::remove_dir_all(&app_root);
+            let _ = std::fs::rename(&backup, &app_root);
+            return Err("入れ替えに失敗したため現行版に戻しました".into());
+        }
+        let _ = Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(&app_root).status();
+        let _ = std::fs::remove_dir_all(&backup);
+        let _ = std::fs::remove_dir_all(&tmp);
+        Command::new("/usr/bin/open").arg(&app_root).spawn()
+            .map_err(|_| "新しいアプリを開けませんでした".to_string())?;
+        std::thread::sleep(Duration::from_millis(400));
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, zip_base64);
+        Err("このOSではアプリ単体更新に未対応です".into())
+    }
 }
