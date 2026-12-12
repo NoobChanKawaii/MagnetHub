@@ -6,7 +6,7 @@ import { platformKeyProvider } from './key-provider.js';
 import { createRunCheck, webviewFetchers, tauriFetchers, consumePendingCheck } from './run-check.js';
 import { Scheduler, MIN_INTERVAL_MS } from './scheduler.js';
 import { SLACK_WORKSPACE } from './session.js';
-import { APP_VERSION as APP_NUM } from './update-keys.js';
+import { DISPLAY_VERSION } from './update-keys.js';
 import { getUpdateChannel, manifestUrlsForChannel } from './app-updater.js';
 
 /** 暗号文（SecureStore が出す {v,iv,ct} JSON）だけを置く保存領域。鍵はここに置かない。 */
@@ -137,7 +137,7 @@ export function showLoginGate(api, env = globalThis) {
     wrap.innerHTML =
       '<section class="card" style="width:min(440px,94vw)"><div class="card-h"><h2>MagnetHub</h2></div><div class="card-b">' +
       // v40: 版表示はどの画面も「v40（ベータ）」にそろえる（以前はログイン画面だけ内部名「2026-12-11 login-gate v40」）
-      `<p class="note small">バージョン: v${APP_NUM}${betaChannel(env) ? '（ベータ）' : ''}</p>` +
+      `<p class="note small">バージョン: v${DISPLAY_VERSION}${betaChannel(env) ? '（ベータ）' : ''}</p>` +
       `<p class="note">Slackワークスペース：<b>${SLACK_WORKSPACE.name}</b>（${SLACK_WORKSPACE.domain}）</p>` +
       '<p class="note">学校アカウントでログインするだけで、Slack・Gmail・N Lobbyの自動収集が始まります。あとの入力はありません。</p>' +
       `<button class="mh-google-btn" id="mh-google-login" type="button">${GOOGLE_G}<span>Googleでログイン</span></button>` +

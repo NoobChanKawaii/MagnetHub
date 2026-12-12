@@ -1,7 +1,7 @@
-import { APP_VERSION as NUMERIC_VERSION } from './update-keys.js';
+import { DISPLAY_VERSION } from './update-keys.js';
 // ログイン状態（セッション）の端末内暗号化保管。パスワードは受け取らず、保存も送信もしない。
 export const SESSION_KEY = 'session';
-export const APP_VERSION = `2026-12-11 login-gate v${NUMERIC_VERSION}`;
+export const APP_VERSION = `2026-12-11 login-gate v${DISPLAY_VERSION}`;
 export const GATE_VERSION = 5;
 /** リリース版仕様: 一回ログインすればログアウトしない限り維持し、起動時はダッシュボード直行。 */
 export const LOGIN_GATE_EVERY_LAUNCH = false;

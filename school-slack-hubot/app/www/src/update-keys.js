@@ -10,5 +10,14 @@ export const DEFAULT_MANIFEST_URL = 'https://raw.githubusercontent.com/NoobChanK
 // ベータ版（試行用）チャンネル。端末内設定 mh_update_channel=beta の端末だけが見る（既定は安定版）。
 export const BETA_MANIFEST_URL = 'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/beta/manifest.json';
 
-// この配布物の版（version.txt と揃える）。アプリ内更新通知の比較に使う
-export const APP_VERSION = '40';
+// この配布物の内部版（version.txt と揃える）。アプリ内更新通知の比較に使う。
+// 正式版から表示版を 1 に振り直した（内部41=正式版1、以後 表示=内部-40）。
+// 内部番号を1に戻すと既存アプリ（安定版v34／ベータv40）が「古い版」と判定して
+// 正式版を受け取れなくなるため、更新判定の番号だけは単調増加を続ける。
+export const APP_VERSION = '41';
+export const DISPLAY_VERSION = '1';
+/** 内部版 → 表示版（41→1、42→2…。振り直し前の版はそのまま） */
+export function displayVersion(v) {
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n >= 41 ? String(n - 40) : String(v);
+}

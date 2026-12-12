@@ -19,10 +19,11 @@ export function showUpdateBar(doc, text) {
   return bar;
 }
 /** 結果を表示に反映（テスト可能な純関数部分）。戻り値: 表示文 or null（表示不要） */
+import { displayVersion } from './update-keys.js';
 export function updateResultText(r) {
   if (!r || r.status === 'applying' || r.status === 'up-to-date') return null;
-  if (r.status === 'error') return `MagnetHub の更新に失敗しました${r.version ? `（v${r.version}）` : ''}: ${r.message || '理由不明'}。次回起動時に再試行します。`;
-  if (r.status === 'unsupported' && r.version) return `MagnetHub の新しい版（v${r.version}）があります。`;
+  if (r.status === 'error') return `MagnetHub の更新に失敗しました${r.version ? `（v${displayVersion(r.version)}）` : ''}: ${r.message || '理由不明'}。次回起動時に再試行します。`;
+  if (r.status === 'unsupported' && r.version) return `MagnetHub の新しい版（v${displayVersion(r.version)}）があります。`;
   return null;
 }
 export async function runAppUpdate(env = globalThis) {
@@ -36,7 +37,7 @@ export async function runAppUpdate(env = globalThis) {
     channel = getUpdateChannel(env.localStorage);
     r = await checkAndApplyAppUpdate({
       ...manifestUrlsForChannel(channel),
-      onStatus: (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${v}${channel === 'beta' ? '・ベータ' : ''}）に更新しています…自動で再起動します。`); },
+      onStatus: (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${displayVersion(v)}${channel === 'beta' ? '・ベータ' : ''}）に更新しています…自動で再起動します。`); },
     });
   } catch { r = { status: 'error', reason: 'error', message: '更新を確認できませんでした' }; }
   // 診断用に結果の種類だけ残す（個人情報なし）

@@ -8,7 +8,7 @@ import { login, getSession, logout, SLACK_WORKSPACE, APP_VERSION } from './sessi
 import { conciergeReply, applyProposal } from './concierge.js';
 import { loadLearning, recordFeedback, learnedWeights, feedbackOf } from './learning.js';
 import { digestConfig, nearDeadlines } from './morning-digest.js';
-import { UPDATE_PUBLIC_KEYS, BUNDLED_VERSIONS, DEFAULT_MANIFEST_URL, APP_VERSION as APP_NUM } from './update-keys.js';
+import { UPDATE_PUBLIC_KEYS, BUNDLED_VERSIONS, DEFAULT_MANIFEST_URL, DISPLAY_VERSION, displayVersion } from './update-keys.js';
 
 /** 完全削除の確認トークン。UI は利用者の明示確認を経たときだけこれを送る（誤爆・誤送信で消えないように）。 */
 export const WIPE_CONFIRM = 'DELETE_ALL_LOCAL_DATA';
@@ -161,11 +161,11 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
     return { configured: true, check_on_launch: true, check_minutes: 0, auto_apply: true,
       channel: info.channel === 'beta' ? 'beta' : 'stable', manifest_urls: Array.isArray(info.urls) ? info.urls : [],
       manifest_url: (Array.isArray(info.urls) && info.urls[0]) || DEFAULT_MANIFEST_URL,
-      versions: { app: APP_NUM, presets: BUNDLED_VERSIONS.presets, rules: BUNDLED_VERSIONS.rules },
+      versions: { app: DISPLAY_VERSION, presets: BUNDLED_VERSIONS.presets, rules: BUNDLED_VERSIONS.rules },
       signing: UPDATE_PUBLIC_KEYS.length > 0,
       last_check: last?.at ?? null, last_result: last ? (RES[last.status] ?? 'error') : 'never',
       last_error: last?.status === 'error' ? '前回の確認に失敗しました（次回起動時に再試行）' : null,
-      available: last?.status === 'unsupported' && last.version ? { app: String(last.version) } : {} };
+      available: last?.status === 'unsupported' && last.version ? { app: displayVersion(last.version) } : {} };
   }
   async function route(path, opts) {
     const u = new URL(path, 'http://local');
