@@ -23,15 +23,6 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Refuse to rebuild an already-published version
-        run: |
-          V="$(tr -d ' \n' < version.txt)"
-          if git ls-remote --exit-code --tags origin "refs/tags/v${V}" >/dev/null 2>&1; then
-            if [ -f "release/v${V}/MagnetHub.app.zip" ]; then
-              echo "::error::release/v${V}/MagnetHub.app.zip は既に公開済みです。再ビルド禁止（version.txt を上げてください）。"
-              exit 1
-            fi
-          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -41,6 +32,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Refuse to rebuild an already-published version
+        run: |
+          V="$(tr -d ' \n' < version.txt)"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${V}" >/dev/null 2>&1; then
+            if [ -f "release/v${V}/MagnetHub.app.zip" ]; then
+              echo "::error::release/v${V}/MagnetHub.app.zip は既に公開済みです。再ビルド禁止（version.txt を上げてください）。"
+              exit 1
+            fi
+          fi
       - name: Build MagnetHub.app (universal)
         working-directory: school-slack-hubot/app
         run: |
