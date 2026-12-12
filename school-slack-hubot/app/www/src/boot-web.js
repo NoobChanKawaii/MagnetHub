@@ -2,6 +2,7 @@
 import { bootApp, showLoginGate, lockAppScreen, unlockAppScreen, startAutoCollect, splashStep, hideSplash } from './boot.js';
 import { installTauriHost } from './pc-host.js';
 import { LOGIN_GATE_EVERY_LAUNCH } from './session.js';
+import { isAndroid, androidListen } from './android-host.js';
 
 // アプリ単体自動更新: 起動直後に（ログイン画面の手前でも）確認し、署名・ハッシュ検証済みの新版があれば
 // 入れ替えて再起動する（コマンド実行・再ダウンロード不要。個人情報は送らない）。
@@ -35,10 +36,14 @@ export async function runAppUpdate(env = globalThis) {
     const { checkAndApplyAppUpdate, getUpdateChannel, manifestUrlsForChannel } = await import('./app-updater.js');
     // 更新チャンネルは起動時に1回だけ読む（設定画面での切替は次回起動の確認から有効）
     channel = getUpdateChannel(env.localStorage);
-    r = await checkAndApplyAppUpdate({
-      ...manifestUrlsForChannel(channel),
-      onStatus: (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${displayVersion(v)}${channel === 'beta' ? '・ベータ' : ''}）に更新しています…自動で再起動します。`); },
-    });
+    const onStatus = (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${displayVersion(v)}${channel === 'beta' ? '・ベータ' : ''}）に更新しています…自動で再起動します。`); };
+    if (isAndroid(env)) {
+      // Android: 画面ファイル一式を署名・ハッシュ検証して入れ替える（APK本体は入れ替えない）
+      const { checkAndApplyAndroidUpdate, androidManifestUrlsForChannel } = await import('./android-updater.js');
+      r = await checkAndApplyAndroidUpdate({ ...androidManifestUrlsForChannel(channel), onStatus });
+    } else {
+      r = await checkAndApplyAppUpdate({ ...manifestUrlsForChannel(channel), onStatus });
+    }
   } catch { r = { status: 'error', reason: 'error', message: '更新を確認できませんでした' }; }
   // 診断用に結果の種類だけ残す（個人情報なし）
   try { env.localStorage?.setItem('mh_update_last', JSON.stringify({ at: new Date().toISOString(), status: r.status, reason: r.reason ?? null, version: r.version ?? null, channel })); } catch { /* 無視 */ }
@@ -88,6 +93,14 @@ if (isEntry) {
     ev?.listen?.('mh-login-step', (e) => { if (e?.payload?.target !== 'google') auto.runNow('login-step'); });
     // ホストの心拍（30秒ごと）: 窓が隠れて WebView のタイマーが止まっても定期チェックを進める
     ev?.listen?.('mh-heartbeat', () => { void auto.scheduler.tickIfDue(); });
+    if (isAndroid(globalThis)) {
+      // Android: 同じ合図をネイティブ（CollectPlugin.java）から受ける
+      androidListen('loginStep', (e) => { if (e?.target !== 'google' && e?.done !== false) auto.runNow('login-step'); });
+      androidListen('heartbeat', () => { void auto.scheduler.tickIfDue(); });
+      // 新しい画面一式で起動できたことを伝える（伝えないまま2回失敗すると同梱版へ自動で戻る）
+      const { confirmAndroidBoot } = await import('./android-updater.js');
+      void confirmAndroidBoot();
+    }
   } catch (e) {
     // 鍵・個人情報を含めない（エラー種別だけ）
     console.warn('MagnetHub: 端末内処理を開始できません', e?.name ?? 'Error');

@@ -8,6 +8,8 @@ import { Scheduler, MIN_INTERVAL_MS } from './scheduler.js';
 import { SLACK_WORKSPACE } from './session.js';
 import { DISPLAY_VERSION } from './update-keys.js';
 import { getUpdateChannel, manifestUrlsForChannel } from './app-updater.js';
+import { androidManifestUrlsForChannel } from './android-updater.js';
+import { isAndroid, androidOpenLogin, androidListen, androidClearWebSession } from './android-host.js';
 
 /** 暗号文（SecureStore が出す {v,iv,ct} JSON）だけを置く保存領域。鍵はここに置かない。 */
 export function webStorageBackend(ls, prefix = 'mh.enc.') {
@@ -33,7 +35,7 @@ export async function requestWipe(api, env = globalThis) {
     '端末内の全データ（暗号化データと暗号鍵）を完全に削除します。元に戻せません。よろしいですか？');
   if (!ok) return { ok: false, error: 'cancelled' };
   const r = await api.handle('/api/data/wipe', { method: 'POST', body: { confirm: WIPE_CONFIRM } });
-  if (r?.ok) env.location?.reload?.();
+  if (r?.ok) { await androidClearWebSession(env); env.location?.reload?.(); }
   return r;
 }
 
@@ -45,7 +47,8 @@ export async function requestLogout(api, env = globalThis, { wipe = false } = {}
   const ok = typeof env.confirm === 'function' && env.confirm(msg);
   if (!ok) return { ok: false, error: 'cancelled' };
   const r = await api.handle('/api/session/logout', { method: 'POST', body: wipe ? { wipe: true, confirm: WIPE_CONFIRM } : {} });
-  if (r?.ok) env.location?.reload?.();
+  // Android: 公式サイトのログイン状態（WebView の Cookie）も端末から消す（ログアウト後に自動で読み取らない）
+  if (r?.ok) { await androidClearWebSession(env); env.location?.reload?.(); }
   return r;
 }
 
@@ -104,6 +107,11 @@ export const LOGIN_URLS = Object.freeze({
   nlobby: 'https://nlobby.nnn.ed.jp/',
 });
 
+/** ホスト（Tauri / Android）のログイン進行イベント購読（無ければ null）。 */
+function hostListen(env, name, cb) {
+  if (isAndroid(env)) return androidListen(name === 'mh-login-step' ? 'loginStep' : name, cb, env);
+  return tauriListen(env, name, cb);
+}
 /** Tauri のイベント購読（無ければ null）。 */
 function tauriListen(env, name, cb) {
   const listen = env.__TAURI__?.event?.listen;
@@ -116,6 +124,8 @@ function tauriListen(env, name, cb) {
  * 使えなければ外部ブラウザ。戻り値 'in-app' | 'external' | false。
  */
 export async function openLogin(target = 'google', env = globalThis) {
+  // Android版: アプリ内の公式ログイン画面（Google → Slack → N Lobby。完了は loginStep で自動検知）
+  if (isAndroid(env) && await androidOpenLogin(target === 'gmail' ? 'google' : target, env)) return 'in-app';
   const invoke = env.__TAURI__?.core?.invoke;
   if (typeof invoke === 'function') {
     try { await invoke('open_login_window', { target }); return 'in-app'; } catch { /* 外部ブラウザへ */ }
@@ -143,7 +153,9 @@ export function showLoginGate(api, env = globalThis) {
       `<button class="mh-google-btn" id="mh-google-login" type="button">${GOOGLE_G}<span>Googleでログイン</span></button>` +
       '<p class="note small">押すとGoogleの公式ログイン画面が開きます。パスワードはGoogle側でのみ入力し、MagnetHubは受け取りも保存もしません。ログイン状態だけをこの端末内に暗号化して保管します。</p>' +
       '<p class="note small" id="mh-login-status" aria-live="polite"></p>' +
-      '<div id="mh-login-done" hidden><p class="note small">Gmailの受信トレイが表示されたらログイン完了です。ブラウザで開いた場合は、このMagnetHubの画面に戻って（Macは Dock の MagnetHub をクリック、または ⌘+Tab）下のボタンを押してください。</p>' +
+      '<div id="mh-login-done" hidden><p class="note small">' + (isAndroid(env)
+        ? 'Gmailの受信トレイが表示されたらログイン完了です。自動で進まない場合は、ログイン画面の「閉じる」を押してから下のボタンを押してください。'
+        : 'Gmailの受信トレイが表示されたらログイン完了です。ブラウザで開いた場合は、このMagnetHubの画面に戻って（Macは Dock の MagnetHub をクリック、または ⌘+Tab）下のボタンを押してください。') + '</p>' +
       '<button class="btn primary" id="mh-login-complete" type="button" style="width:100%">ログイン完了・自動収集を開始</button></div>' +
       '<p class="note warn small" id="mh-login-err" hidden></p>' +
       '</div></section>';
@@ -162,7 +174,7 @@ export function showLoginGate(api, env = globalThis) {
       err.hidden = false; err.textContent = r?.error || 'ログインできませんでした';
     };
     // アプリ内ログイン窓が Gmail に着いた＝Googleログイン完了 → 押さなくても自動で入る
-    unlisten = tauriListen(env, 'mh-login-step', (p) => { if (p?.target === 'google' && p?.done) { status('Googleログインを確認しました。自動収集を開始します…'); complete(); } });
+    unlisten = hostListen(env, 'mh-login-step', (p) => { if (p?.target === 'google' && p?.done) { status('Googleログインを確認しました。自動収集を開始します…'); complete(); } });
     wrap.querySelector('#mh-google-login').addEventListener('click', async () => {
       wrap.querySelector('#mh-login-done').hidden = false;
       const how = await openLogin('google', env);
@@ -227,7 +239,7 @@ export async function bootApp({ env = globalThis, keyProvider, storage, runCheck
   // v40: 設定・監視状態の「遠隔アップデート」表示は、実際に使うチャンネルと前回の起動時確認の結果（端末内）から作る
   const updateInfo = () => {
     const channel = getUpdateChannel(env.localStorage);
-    const u = manifestUrlsForChannel(channel);
+    const u = isAndroid(env) ? androidManifestUrlsForChannel(channel) : manifestUrlsForChannel(channel);
     let last = null;
     try { last = JSON.parse(env.localStorage?.getItem?.('mh_update_last') || 'null'); } catch { last = null; }
     return { channel, urls: [u.manifestUrl, ...u.extraManifestUrls], last };

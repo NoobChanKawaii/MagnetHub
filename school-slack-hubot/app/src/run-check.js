@@ -137,17 +137,25 @@ export function tauriFetchers(env = globalThis, { timeoutMs = COLLECT_INVOKE_TIM
 
 /**
  * Android: Capacitor プラグイン MagnetCollect（CollectPlugin.java）経由の取得。
- * ログインは利用者が WebView で行い、Cookie は端末の WebView 領域にのみ残る。
- * JS 側は抽出済み生データだけ受け取る。プラグイン不在（PC等）なら null。
+ * ログインは利用者がアプリ内の公式ログイン画面で行い、Cookie は端末の WebView 領域にのみ残る。
+ * ネイティブ側が見えない WebView で公式サイトを開き、PC版と同じ収集スクリプト（collect.js）で抽出した生データだけを受け取る。
+ * 応答の形は PC版（tauriFetchers）とそろえる: {items, unreadSnapshot} | {loginRequired} | 理由コード付きの失敗。
+ * プラグイン不在（PC等）なら null。
  */
-export function webviewFetchers(env = globalThis) {
+export function webviewFetchers(env = globalThis, { timeoutMs = COLLECT_INVOKE_TIMEOUT_MS } = {}) {
   const cap = env.Capacitor;
   const p = cap?.registerPlugin?.('MagnetCollect') ?? cap?.Plugins?.MagnetCollect;
   if (!p?.fetch) return null;
   const make = (source) => async () => {
-    const r = await p.fetch({ source });
+    let r, timer = null;
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(collectError('timeout', 'host-no-reply')), timeoutMs); });
+    try { r = await Promise.race([p.fetch({ source }), limit]); }
+    catch (e) { throw e?.code === 'timeout' ? e : collectError('ipc'); }
+    finally { clearTimeout(timer); }
+    if (Array.isArray(r)) return r; // 旧形式（配列のみ）
     if (r?.loginRequired) return { loginRequired: true };
-    return Array.isArray(r?.items) ? r.items : [];
+    if (r?.error) throw collectError(r.error, r.detail ?? (r.stage ? 'stage:' + r.stage : undefined));
+    return { items: Array.isArray(r?.items) ? r.items : [], unreadSnapshot: r?.unreadSnapshot === true };
   };
   return Object.fromEntries(SOURCES.map(s => [s, make(s)]));
 }

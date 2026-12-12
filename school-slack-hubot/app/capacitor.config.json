@@ -1,1 +1,17 @@
-{"appId":"app.magnethub.unofficial","appName":"MagnetHub","backgroundColor":"#0b1512","webDir":"www"}
+{
+  "appId": "app.magnethub.unofficial",
+  "appName": "MagnetHub",
+  "backgroundColor": "#0b1512",
+  "webDir": "www",
+  "loggingBehavior": "none",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false,
+    "useLegacyBridge": false
+  },
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  }
+}

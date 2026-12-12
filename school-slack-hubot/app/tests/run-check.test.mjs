@@ -47,7 +47,7 @@ test('webviewFetchers: プラグイン不在はnull、ログイン切れを通�
   } } } };
   const f = webviewFetchers(env);
   assert.deepEqual(await f.slack(), { loginRequired: true });
-  assert.equal((await f.gmail()).length, 1);
+  assert.equal((await f.gmail()).items.length, 1);
   assert.equal(await consumePendingCheck(env), true);
   assert.equal(await consumePendingCheck({}), false);
 });

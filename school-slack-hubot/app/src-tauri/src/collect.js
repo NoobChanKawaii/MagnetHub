@@ -1,6 +1,6 @@
-// MagnetHub 収集窓の同梱スクリプト（Rust collect_source が initialization_script として注入）。
+// MagnetHub 収集窓の同梱スクリプト（PC: Rust collect_source が initialization_script として注入 / Android: CollectPlugin が文書開始時に注入）。
 // 読み取り専用: 各公式サイト自身の読み取りAPI/フィードだけを呼ぶ。送信・参加・リアクション・既読付けはしない。
-// 結果は Tauri IPC（collect_result）で端末内の MagnetHub にだけ渡す。外部送信なし。パスワードには触れない。
+// 結果は Tauri IPC（collect_result）または Android の端末内受け口で MagnetHub にだけ渡す。外部送信なし。パスワードには触れない。
 (function () {
   'use strict';
   var SOURCE = '__MH_SOURCE__';
@@ -707,6 +707,9 @@
   try { document.addEventListener('visibilitychange', tick); } catch (e) { /* 無視 */ }
   function ipc(cmd, args) {
     try {
+      // Android版: 収集用 WebView の対象サイトにだけ置かれる受け口（WebViewCompat.addWebMessageListener）
+      var android = window.MagnetHubBridge;
+      if (android && typeof android.postMessage === 'function') { android.postMessage(JSON.stringify({ cmd: cmd, args: args })); return; }
       var p = window.__TAURI_INTERNALS__.invoke(cmd, args);
       if (p && p.catch) p.catch(function () { /* 拒否は Rust 側の URL 判定・時間切れ理由で画面に出る */ });
     } catch (e) { /* 同上 */ }
