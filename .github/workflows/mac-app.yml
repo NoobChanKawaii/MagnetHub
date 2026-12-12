@@ -32,14 +32,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Refuse to rebuild an already-published version
+      - name: Refuse rebuilding a published version
+        # 同じ版を作り直すと zip のバイト列が変わり、署名済み manifest（ベータで試した物）と食い違う。
+        # 全体配信は再ビルドせず sign-manifest.mjs promote で行う。直したい時は版を上げる。
+        # （どの manifest にも署名していない失敗ビルドを作り直す時だけ、release/v<版>/ を消してから再実行）
         run: |
           V="$(tr -d ' \n' < version.txt)"
-          if git ls-remote --exit-code --tags origin "refs/tags/v${V}" >/dev/null 2>&1; then
-            if [ -f "release/v${V}/MagnetHub.app.zip" ]; then
-              echo "::error::release/v${V}/MagnetHub.app.zip は既に公開済みです。再ビルド禁止（version.txt を上げてください）。"
-              exit 1
-            fi
+          if [ -e "release/v${V}/MagnetHub.app.zip" ]; then
+            echo "release/v${V}/MagnetHub.app.zip は既にあります。版を上げてから実行してください（全体配信は sign-manifest.mjs promote、再ビルドしない）"
+            exit 1
           fi
       - name: Build MagnetHub.app (universal)
         working-directory: school-slack-hubot/app
@@ -54,35 +55,34 @@ jobs:
           python3 -m pip install --quiet pillow
           python3 tools/make-icons.py
           ls -l src-tauri/icons
-          # --bundles app: dmg は作らない（配布は zip のみ・公証なしのため dmg の警告回避にもなる）
           npm run tauri build -- --target universal-apple-darwin --bundles app
-          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/MagnetHub.app"
-          test -d "$APP"
-          # ad-hoc 署名（Apple Developer 未加入のため。未署名より Gatekeeper の扱いが安定する）
-          codesign --force --deep --sign - "$APP"
-          codesign --verify --deep --strict "$APP"
-          # zip 化（ditto でリソースフォーク等を保持）。zip 内のトップは MagnetHub.app/
-          ditto -c -k --keepParent "$APP" "$GITHUB_WORKSPACE/MagnetHub.app.zip"
-          ls -lh "$GITHUB_WORKSPACE/MagnetHub.app.zip"
-          shasum -a 256 "$GITHUB_WORKSPACE/MagnetHub.app.zip"
-      - name: Publish to GitHub Release
+      - name: Zip app (ditto, structure preserved)
+        run: |
+          APP="school-slack-hubot/app/src-tauri/target/universal-apple-darwin/release/bundle/macos/MagnetHub.app"
+          test -f "$APP/Contents/MacOS/magnethub"
+          ditto -c -k --keepParent "$APP" MagnetHub.app.zip
+          shasum -a 256 MagnetHub.app.zip > MagnetHub.app.zip.sha256
+          cat MagnetHub.app.zip.sha256
+      - name: Publish release asset
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel }}
         run: |
-          V="$(tr -d ' \n' < version.txt)"
-          TAG="v${V}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG は既存。アセットを追加します（channel=$CHANNEL）。"
-          else
-            if [ "$CHANNEL" = "beta" ]; then
-              gh release create "$TAG" --title "MagnetHub $TAG (beta)" --notes "MagnetHub ${TAG}（beta チャンネル試行用・prerelease）" --prerelease
-            else
-              gh release create "$TAG" --title "MagnetHub $TAG" --notes "MagnetHub ${TAG}"
+          TAG="v$(tr -d ' \n' < version.txt)"
+          NOTES="Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
+          if [ "$CHANNEL" = "beta" ]; then
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" --title "MagnetHub $TAG（ベータ）" --prerelease --latest=false \
+                --notes "ベータ版（試行用）です。不安定な場合があります。更新チャンネルを「ベータ版」にした端末だけに届きます（安定版の利用者には届きません）。全体配信は検証後に行います。"
             fi
+          else
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MagnetHub $TAG" --notes "$NOTES"
           fi
-          gh release upload "$TAG" MagnetHub.app.zip --clobber
-      - name: Put app zip into repo for manifest signing
+          gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber
+      - name: Put app zip in repo (raw URL for in-app update)
+        # 旧版アプリ（v29/v30）は WebView fetch で取得するため CORS 可の raw.githubusercontent.com が必要。
+        # Releases ダウンロードは転送先に CORS ヘッダが無く fetch が必ず失敗する（v29-v30 の停止原因）。
+        # v32 から版ごとのパス release/v<版>/ に置く（署名前の manifest と食い違う時間を作らない）。
         run: |
           V="$(tr -d ' \n' < version.txt)"
           mkdir -p "release/v${V}"
@@ -90,5 +90,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "release/v${V}/MagnetHub.app.zip"
-          git commit -m "mac-app: v${V} (${{ inputs.channel }}) の MagnetHub.app.zip を release/v${V}/ に配置" || echo "変更なし"
+          git diff --cached --quiet || git commit -m "MagnetHub.app.zip v${V} (in-app update)"
           git push
