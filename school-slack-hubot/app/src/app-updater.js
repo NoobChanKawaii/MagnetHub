@@ -2,7 +2,26 @@
 // 起動時にマニフェストを確認し、Ed25519 署名と SHA-256 が両方合った新版だけを
 // ホスト（Rust: apply_app_update）に渡して .app を入れ替え、再起動する。
 // 個人情報は送らない（マニフェストと配布物の GET のみ）。失敗時は現行版のまま起動を続ける。
-import { UPDATE_PUBLIC_KEYS, DEFAULT_MANIFEST_URL, APP_VERSION } from './update-keys.js';
+import { UPDATE_PUBLIC_KEYS, DEFAULT_MANIFEST_URL, BETA_MANIFEST_URL, APP_VERSION } from './update-keys.js';
+
+// 更新チャンネル（端末内設定。localStorage は .app を入れ替えても残る＝mh_update_last と同じ置き場所）。
+// stable（既定）: 全体向けの安定版 manifest だけを見る。beta: 試行用 manifest と安定版の両方を見て新しい方を使う
+// （ベータが未公開・安定版が先行しても取り残されない）。どちらでも現行より新しい版だけ適用＝ダウングレードしない。
+export const UPDATE_CHANNEL_KEY = 'mh_update_channel';
+export function getUpdateChannel(storage) {
+  try { return storage?.getItem?.(UPDATE_CHANNEL_KEY) === 'beta' ? 'beta' : 'stable'; } catch { return 'stable'; }
+}
+export function setUpdateChannel(storage, channel) {
+  const ch = channel === 'beta' ? 'beta' : 'stable';
+  storage.setItem(UPDATE_CHANNEL_KEY, ch);
+  return ch;
+}
+/** チャンネル → checkAndApplyAppUpdate に渡す {manifestUrl, extraManifestUrls} */
+export function manifestUrlsForChannel(channel) {
+  return channel === 'beta'
+    ? { manifestUrl: BETA_MANIFEST_URL, extraManifestUrls: [DEFAULT_MANIFEST_URL] }
+    : { manifestUrl: DEFAULT_MANIFEST_URL, extraManifestUrls: [] };
+}
 
 export function versionGt(a, b) {
   const pa = String(a).split('.').map(x => parseInt(x, 10) || 0);
@@ -178,6 +197,7 @@ export async function checkAndApplyAppUpdate({
   invoke = globalThis.__TAURI__?.core?.invoke,
   currentVersion = APP_VERSION,
   manifestUrl = DEFAULT_MANIFEST_URL,
+  extraManifestUrls = [],
   keys = UPDATE_PUBLIC_KEYS,
   onStatus = () => {},
   timeouts = {},
@@ -187,10 +207,18 @@ export async function checkAndApplyAppUpdate({
   const fail = (e) => ({ status: 'error', ...describeUpdateError(e), ...(foundVersion ? { version: foundVersion } : {}) });
   try {
     if (typeof fetchFn !== 'function') return { status: 'unsupported' };
-    let m;
-    try { m = await (await fetchWithTimeout(fetchFn, manifestUrl, { credentials: 'omit', cache: 'no-store' }, T.manifest)).json(); }
-    catch (e) { return fail(e?.name === 'AbortError' ? updErr('timeout') : updErr('network')); }
-    if (!(await verifyManifest(m, keys))) return { status: 'error', reason: 'signature', message: UPDATE_REASON_TEXT.signature };
+    // 主 manifest（＋ベータ時は安定版）を取得・署名検証し、検証が通った中で最も新しい版を使う。
+    // 主 manifest が取れない/署名NGでも、追加分が通ればそれで進む（どれも駄目なら主の失敗理由を返す）。
+    let m = null, firstFail = null;
+    const urls = [manifestUrl, ...extraManifestUrls.filter((u) => u && u !== manifestUrl)];
+    for (let i = 0; i < urls.length; i++) {
+      let c;
+      try { c = await (await fetchWithTimeout(fetchFn, urls[i], { credentials: 'omit', cache: 'no-store' }, T.manifest)).json(); }
+      catch (e) { if (i === 0) firstFail = fail(e?.name === 'AbortError' ? updErr('timeout') : updErr('network')); continue; }
+      if (!(await verifyManifest(c, keys))) { if (i === 0) firstFail = { status: 'error', reason: 'signature', message: UPDATE_REASON_TEXT.signature }; continue; }
+      if (!m || versionGt(c.version, m.version)) m = c;
+    }
+    if (!m) return firstFail ?? fail(updErr('network'));
     if (!versionGt(m.version, currentVersion)) return { status: 'up-to-date', version: currentVersion };
     if (typeof invoke !== 'function') return { status: 'unsupported', version: m.version };
     if (!zipUrlAllowed(m.zip_url)) return { status: 'error', reason: 'zip-url', message: UPDATE_REASON_TEXT['zip-url'], version: m.version };

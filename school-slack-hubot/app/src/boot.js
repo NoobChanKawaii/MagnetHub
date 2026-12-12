@@ -103,6 +103,9 @@ export async function openLogin(target = 'google', env = globalThis) {
   return (await openExternal(LOGIN_URLS[target] ?? GOOGLE_LOGIN_URL, env)) ? 'external' : false;
 }
 
+// 更新チャンネルがベータか（表示用。app-updater.js の UPDATE_CHANNEL_KEY と同じ端末内キー）
+const betaChannel = (env) => { try { return env.localStorage?.getItem?.('mh_update_channel') === 'beta'; } catch { return false; } };
+
 /** 専用ログイン画面。最初にこれだけを表示し、「Googleでログイン」からGoogle公式画面へ飛ぶ。 */
 export function showLoginGate(api, env = globalThis) {
   lockAppScreen(env);
@@ -112,7 +115,7 @@ export function showLoginGate(api, env = globalThis) {
     wrap.className = 'login-gate';
     wrap.innerHTML =
       '<section class="card" style="width:min(440px,94vw)"><div class="card-h"><h2>MagnetHub</h2></div><div class="card-b">' +
-      `<p class="note small">バージョン: ${APP_VERSION}</p>` +
+      `<p class="note small">バージョン: ${APP_VERSION}${betaChannel(env) ? '（ベータ）' : ''}</p>` +
       `<p class="note">Slackワークスペース：<b>${SLACK_WORKSPACE.name}</b>（${SLACK_WORKSPACE.domain}）</p>` +
       '<p class="note">学校アカウントでログインするだけで、Slack・Gmail・N Lobbyの自動収集が始まります。あとの入力はありません。</p>' +
       `<button class="mh-google-btn" id="mh-google-login" type="button">${GOOGLE_G}<span>Googleでログイン</span></button>` +
