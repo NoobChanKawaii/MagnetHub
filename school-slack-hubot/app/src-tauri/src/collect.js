@@ -287,6 +287,7 @@
       if (!NOTICE_RE.test(href) || title.length <= 3) return;
       var abs = a.href && /^https:/.test(a.href) ? a.href : (/^\//.test(href) ? origin + href : href);
       if (!/^https:\/\/[a-z0-9.-]*nnn\.ed\.jp\//.test(abs)) return;
+      abs = abs.replace(/#.*$/, ''); // ページ内アンカー違いで同じお知らせが別IDにならないように
       out.push({ id: abs, title: title.slice(0, 300), url: abs, kind: 'nlobby_notice' });
     });
     // SSR/Next.js: <script id="__NEXT_DATA__"> の JSON から title と id を持つお知らせらしき配列を拾う
@@ -316,6 +317,18 @@
         Object.keys(v).forEach(function (k) { walk(v[k], k, depth + 1); });
       })(data, '', 0);
     }
+    // 同じお知らせがリンク（URL）と埋め込みデータ（nlobby-<番号>）の両方で拾われたら、URL の方に寄せて1件にする
+    // （周期ごとに拾い方が変わると、同じ連絡が別IDで何度も新着になっていた）
+    var byTail = {};
+    out.forEach(function (it) { var m = /\/([^\/?#]+)\/?(?:\?.*)?$/.exec(it.url || ''); if (m) byTail[m[1] + '\n' + it.title] = it; });
+    out = out.filter(function (it) {
+      if (it.url || it.id.indexOf('nlobby-') !== 0) return true;
+      var hit = byTail[it.id.slice(7) + '\n' + it.title];
+      if (!hit) return true;
+      if (!hit.body && it.body) hit.body = it.body;
+      if (!hit.created_at && it.created_at) hit.created_at = it.created_at;
+      return false;
+    });
     var seen = {};
     return out.filter(function (it) { if (seen[it.id]) return false; seen[it.id] = 1; return true; }).slice(0, 100);
   }

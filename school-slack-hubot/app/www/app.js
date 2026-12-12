@@ -19,6 +19,55 @@
   const UPD_CHANNEL_KEY = "mh_update_channel";
   const updChannel = () => { try { return localStorage.getItem(UPD_CHANNEL_KEY) === "beta" ? "beta" : "stable"; } catch (e) { return "stable"; } };
   const updChannelSuffix = () => (updChannel() === "beta" ? "（ベータ）" : "");
+  // 背景（v35 ベータ）: bg-player.js の MHBg を操作する設定カード。設定は端末内（mh_bg_*）で即時反映
+  const BG_REASON = { mode: "", "reduced-motion": "（視差効果を減らす設定のため写真を表示中）", "save-data": "（省データ設定のため写真を表示中）",
+    offline: "（オフラインのため写真を表示中）", battery: "（バッテリー残量が少ないため写真を表示中）", backoff: "（映像を取得できなかったため写真を表示中。しばらくして再試行します）",
+    error: "（映像を取得できなかったため写真を表示中。しばらくして再試行します）", "no-catalog": "（映像の一覧がありません）" };
+  function bgStatusHtml(st) {
+    if (!st) return "背景映像は使えません";
+    if (st.kind === "video" && st.current) {
+      return "<span>再生中: <b>" + h(st.current.title) + "</b>（" + h(st.current.q) + "p）</span>" +
+        '<span class="muted">映像: Mixkit — <a href="' + h(st.current.page) + '" target="_blank" rel="noopener noreferrer">元ページ</a></span>';
+    }
+    if (st.kind === "loading") return "<span>映像を読み込み中…（" + h(st.count) + " 本から選びます）</span>";
+    return "<span>写真を表示中" + h(BG_REASON[st.reason] || "") + "</span>";
+  }
+  function bgCardHtml() {
+    const B = window.MHBg, C = window.MHBgCore;
+    if (!B || !C) return "";
+    const st = B.settings(), opt = (v, l, cur) => '<option value="' + h(v) + '"' + (String(cur) === String(v) ? " selected" : "") + ">" + h(l) + "</option>";
+    const cats = B.cats().slice().sort((a, b) => (C.CAT_LABELS[a] || a).localeCompare(C.CAT_LABELS[b] || b, "ja"));
+    return '<section class="card" id="s-bg"><div class="card-h"><h2>背景</h2><span class="muted small">大自然の映像（ベータ）・写真・静止から選べます（この端末だけの設定・すぐ反映）</span></div><div class="card-b">' +
+      '<div class="form-grid"><label class="field"><span>モード</span><select id="bg-mode">' + opt("video", "映像", st.mode) + opt("photo", "写真（従来）", st.mode) + opt("still", "静止（写真固定）", st.mode) + "</select></label>" +
+      '<label class="field"><span>カテゴリ</span><select id="bg-cat">' + opt("all", "すべて", st.cat) + cats.map((c) => opt(c, C.CAT_LABELS[c] || c, st.cat)).join("") + "</select></label>" +
+      '<label class="field"><span>画質</span><select id="bg-quality">' + opt("auto", "自動（720まで）", st.quality) + opt("1080", "1080（とても重い）", st.quality) + opt("720", "720", st.quality) + opt("360", "360（軽い）", st.quality) + "</select></label>" +
+      '<label class="field"><span>切り替え間隔</span><select id="bg-interval">' + C.INTERVALS.map((m) => opt(m, m + "分", st.interval)).join("") + "</select></label></div>" +
+      '<div class="bg-now small" id="bg-now">' + bgStatusHtml(B.status()) + "</div>" +
+      '<div class="btn-flex"><button class="btn" id="bg-next" type="button">次の映像へ</button></div>' +
+      '<p class="note small">映像はMixkitから取得します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。1080 は1本あたり数十MBと重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
+      "</div></section>";
+  }
+  let bgUnsub = null;
+  function wireBgCard(root) {
+    const B = window.MHBg;
+    if (bgUnsub) { bgUnsub(); bgUnsub = null; }
+    if (!B || !$("#s-bg", root)) return;
+    const now = $("#bg-now", root), nextBtn = $("#bg-next", root);
+    const paint = (st) => {
+      if (!now.isConnected) { if (bgUnsub) { bgUnsub(); bgUnsub = null; } return; }
+      now.innerHTML = bgStatusHtml(st);
+      nextBtn.disabled = B.settings().mode !== "video";
+    };
+    bgUnsub = B.onChange(paint);
+    paint(B.status());
+    [["#bg-mode", "mode"], ["#bg-cat", "cat"], ["#bg-quality", "quality"], ["#bg-interval", "interval"]].forEach(([sel, key]) => {
+      $(sel, root).addEventListener("change", (e) => {
+        try { B.set({ [key]: key === "interval" ? Number(e.target.value) : e.target.value }); } catch (err) { toast("背景の設定を保存できませんでした", "error"); return; }
+        paint(B.status());
+      });
+    });
+    nextBtn.addEventListener("click", () => { if (!B.next()) toast("映像モードの時だけ使えます", ""); });
+  }
   const ICON = {
     star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
     send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6z"/></svg>',
@@ -99,11 +148,14 @@
   }
   function dueLabel(due) {
     const n = daysUntil(due);
-    if (n < 0) return { text: Math.abs(n) + "日超過", cls: "over" };
+    // v35: 締切は残り日数だけ（あと◯日／今日／◯日過ぎ）。正確な日付は詳細と title で見せる
+    if (n < 0) return { text: Math.abs(n) + "日過ぎ", cls: "over" };
     if (n === 0) return { text: "今日", cls: "today" };
-    if (n === 1) return { text: "明日", cls: "soon" };
     return { text: "あと" + n + "日", cls: n <= 3 ? "soon" : "" };
   }
+  function mdOf(due) { return due ? Number(due.slice(5, 7)) + "/" + Number(due.slice(8, 10)) : "?"; }
+  // 判定理由（小さく表示）: 統合・まとめ・別表示の理由
+  function whyOf(it) { return [it.dedup_reason, it.group_reason].filter(Boolean).join("／"); }
   function fmtAge(sec) {
     if (sec == null) return "—";
     if (sec < 60) return sec + "秒前";
@@ -282,8 +334,9 @@
       const r = await api("./api/items?limit=20&sort=new");
       const latest = r.items.length ? r.items[0].created_at : null;
       if (knownLatest && latest && latest > knownLatest) {
-        const n = r.items.filter((i) => i.created_at > knownLatest).length;
-        toast("新着 " + n + " 件", "ok");
+        // 既読扱いの再通知（同じ締切の残り日数違いなど）では「新着」を出さない
+        const n = r.items.filter((i) => i.created_at > knownLatest && !i.read).length;
+        if (n) toast("新着 " + n + " 件", "ok");
         if (current.name === "dashboard" && $("#drawer").hidden) routes.dashboard(current.params);
         if (current.name === "inbox") showNewBanner();
       }
@@ -301,11 +354,15 @@
 
   function rowHTML(it, idx) {
     const tags = [];
-    if (it.deadline) {
+    // 締切は3点表示（bf.when）に残り日数で出すので、そこに締切が無いときだけチップで出す（同じ日付を繰り返さない）
+    if (it.deadline && !(it.brief && /^締切/.test(it.brief.when || ""))) {
       const dl = dueLabel(it.deadline.due);
-      tags.push('<span class="chip dl ' + (dl.cls === "over" || dl.cls === "today" ? "over" : "") + '" title="' + h(it.deadline.phrase) + '">' +
-        ICON.clock + "締切 " + h(it.deadline.due.slice(5).replace("-", "/")) + "・" + h(dl.text) + "</span>");
+      tags.push('<span class="chip dl ' + (dl.cls === "over" || dl.cls === "today" ? "over" : "") + '" title="' + h(it.deadline.due + "　「" + it.deadline.phrase + "」") + '">' +
+        ICON.clock + "締切 " + h(dl.text) + "</span>");
     }
+    if (it.update) tags.push('<span class="chip dl" title="似た連絡の再送で締切が変わりました">更新 締切 ' + h(mdOf(it.update.from)) + "→" + h(mdOf(it.update.to)) + "</span>");
+    if (it.similar && it.similar.length) tags.push('<span class="chip merged" title="開くと各件の違い（日時・締切・送信元・変わった部分）を見られます">似た連絡 ' + it.similar.length + " 件</span>");
+    if (it.dup_count) tags.push('<span class="chip" title="' + h(it.dedup_reason || "100%同じ連絡を1件に統合") + '">重複 ' + it.dup_count + " 件を統合</span>");
     if (it.is_mention) tags.push('<span class="chip' + (it.mention_type === "broadcast" ? " bc" : "") + '">' + ICON.at + (it.mention_type === "broadcast" ? "一斉メンション" : "メンション") + "</span>");
     if (it.rescued) tags.push('<span class="chip rescued" title="メンションなしですが、フィルターが興味に合うと判定して上げました">' + ICON.spark + "拾い上げ</span>");
     if (it.demoted) tags.push('<span class="chip demoted" title="メンション付きですが、フィルターが下げました">抑制</span>');
@@ -336,10 +393,11 @@
       ((it.title && it.title[0] !== "#" && ((it.source && it.source !== "slack") || (it.sources && it.sources.length > 1)))
         ? '<div class="item-title">' + highlight(it.title, list.terms) + "</div>" : "") +
       (bf ? '<div class="body brief"><b class="bf-what">' + highlight(bf.what, list.terms) + "</b>" +
-        (bf.when ? '<span class="bf-when' + (bf.expired ? " over" : "") + '">' + h(bf.when) + "</span>" : "") +
+        (bf.when ? '<span class="bf-when' + (bf.expired ? " over" : "") + '" title="' + h(bf.exact || "") + '">' + h(bf.when) + "</span>" : "") +
         '<span class="bf-todo">' + h(bf.todo) + "</span></div>"
         : '<div class="body">' + highlight(body, list.terms) + "</div>") +
       (tags.length ? '<div class="tags">' + tags.join("") + "</div>" : "") +
+      (whyOf(it) ? '<div class="small muted why">' + h(whyOf(it)) + "</div>" : "") +
       "</div>" +
       '<div class="side"><span class="nowrap" title="' + h(fmtTime(it.created_at, true)) + '">' + h(fmtTime(it.created_at)) + "</span>" +
       '<div class="acts">' +
@@ -520,6 +578,12 @@
       "<dt>" + (it.source === "gmail" ? "件名" : "タイトル") + "</dt><dd>" + h(it.title || "—") + "</dd>" +
       (it.merged && it.merged.length > 1
         ? "<dt>名寄せ元</dt><dd>" + it.merged.map((m) => '<div class="merged-src">' + srcBadge(m.source) + " " + h(m.title || m.channel || "") + ' <span class="small muted">' + h(fmtTime(m.created_at)) + "</span></div>").join("") + "</dd>" : "") +
+      (it.similar && it.similar.length
+        ? "<dt>似た連絡</dt><dd>" + it.similar.map((m) => '<div class="merged-src">' + srcBadge(m.source || "slack") + " " + h(m.sender || m.channel || "") +
+            ' <span class="small muted">' + h(fmtTime(m.created_at, true)) + "</span>" +
+            (m.due ? ' <span class="chip dl">締切 ' + h(m.due) + "・" + h(dueLabel(m.due).text) + "</span>" : "") +
+            (m.diff ? '<div class="small">違い: ' + h(m.diff) + "</div>" : '<div class="small muted">本文の違いなし</div>') + "</div>").join("") + "</dd>" : "") +
+      (whyOf(it) ? "<dt>判定理由</dt><dd class=\"small\">" + h(whyOf(it)) + (it.update ? "<div>旧締切 " + h(it.update.from) + " → 新締切 " + h(it.update.to) + "</div>" : "") + "</dd>" : "") +
       "<dt>締切</dt><dd>" + (dl ? h(it.deadline.due) + '　<span class="chip dl ' + (dl.cls === "over" || dl.cls === "today" ? "over" : "") + '">' + h(dl.text) + '</span><div class="small muted">「' + h(it.deadline.phrase) + "」から推定</div>" : "—") + "</dd>" +
       (it.reason ? "<dt>監視側の理由</dt><dd>" + h(it.reason) + "</dd>" : "") +
       "<dt>フィルター</dt><dd>" + h(it.filter.profile) + (it.filter.matched.length
@@ -628,8 +692,8 @@
       (d.deadlines.length
         ? '<ul class="dl-list">' + d.deadlines.slice(0, 8).map((it) => {
             const dl = dueLabel(it.deadline.due), dd = new Date(it.deadline.due + "T00:00:00");
-            return '<li data-id="' + h(it.id) + '"><div class="dl-date ' + dl.cls + '"><b>' + (dd.getMonth() + 1) + "/" + dd.getDate() + "</b><small>" + WD[dd.getDay()] + "・" + h(dl.text) + "</small></div>" +
-              '<div class="dl-text"><div class="t">' + h(it.brief ? it.brief.text : it.summary || it.body || it.title) + '</div><div class="m">' + srcBadges(it) + " " + h(it.is_dm ? "DM " + it.sender : it.channel ? "#" + it.channel + (it.sender ? "　" + it.sender : "") : (it.category ? it.category + "　" : "") + (it.sender || "")) + "</div></div>" +
+            return '<li data-id="' + h(it.id) + '"><div class="dl-date ' + dl.cls + '" title="' + h(it.deadline.due) + '"><b>' + h(dl.text) + "</b><small>" + (dd.getMonth() + 1) + "/" + dd.getDate() + "（" + WD[dd.getDay()] + "）</small></div>" +
+              '<div class="dl-text"><div class="t">' + h(it.brief ? [it.brief.what, it.brief.todo].filter(Boolean).join("｜") : it.summary || it.body || it.title) + '</div><div class="m">' + srcBadges(it) + " " + h(it.is_dm ? "DM " + it.sender : it.channel ? "#" + it.channel + (it.sender ? "　" + it.sender : "") : (it.category ? it.category + "　" : "") + (it.sender || "")) + "</div></div>" +
               '<span class="badge lv-' + lvOf(it) + '">' + LEVEL[lvOf(it)] + "</span></li>";
           }).join("") + "</ul>"
         : '<div class="empty">締切らしき投稿はありません</div>') +
@@ -793,7 +857,7 @@
       view.innerHTML =
         '<div class="page-head"><div><h1>設定</h1><p>監視チャンネル・重要度ルール・通知条件・連絡網。保存すると即座に一覧の重要度に反映されます。</p></div></div>' +
         '<div class="settings"><nav class="toc">' +
-        [["s-ch", "監視チャンネル"], ["s-ex", "除外チャンネル"], ["s-rules", "キーワードルール"], ["s-th", "重要度の閾値"], ["s-notify", "通知条件"], ["s-judge", "重要度判定"]].concat(legacy ? [["s-src", "データ元"]] : [], [["s-hub", "連絡網・名寄せ"], ["s-col", "収集部（Gmail・N Lobby）"], ["s-upd", "遠隔アップデート"]], legacy ? [["s-res", "常駐監視へ反映"]] : [])
+        [["s-ch", "監視チャンネル"], ["s-ex", "除外チャンネル"], ["s-rules", "キーワードルール"], ["s-th", "重要度の閾値"], ["s-notify", "通知条件"], ["s-judge", "重要度判定"]].concat(legacy ? [["s-src", "データ元"]] : [], [["s-hub", "連絡網・名寄せ"], ["s-col", "収集部（Gmail・N Lobby）"], ["s-upd", "遠隔アップデート"], ["s-bg", "背景"]], legacy ? [["s-res", "常駐監視へ反映"]] : [])
           .map(([id, l]) => '<a href="#" data-to="' + id + '">' + l + "</a>").join("") + "</nav>" +
         '<div class="sections">' +
         // 監視チャンネル
@@ -881,6 +945,8 @@
         '<div class="form-grid"><label class="check"><input type="checkbox" data-path="update.auto_apply" ' + (s.update.auto_apply ? "checked" : "") + ">更新があれば自動で適用する</label>" +
         '<label class="field"><span>確認の間隔（分）</span><input type="number" data-path="update.check_minutes" min="5" max="1440" value="' + s.update.check_minutes + '"></label></div>' +
         '<p class="note small">コードの更新は署名検証を通ったものだけ、プリセット・判定ルールはハッシュと形の検証を通ったものだけを適用します。設定・既読などのデータは上書きしません。状態は「監視状態」画面で見られます。</p></div></section>' +
+        // 背景（v35 ベータ。端末内 localStorage、即時反映）
+        bgCardHtml() +
         // 常駐監視へ
         (legacy ? '<section class="card" id="s-res"><div class="card-h"><h2>常駐監視へ反映</h2><div class="right"><button class="btn sm" id="copy-snip">コピー</button></div></div><div class="card-b">' +
         '<p class="small sub">サイトは常駐監視（resident/）のファイルを書き換えません。監視チャンネル・キーワードを常駐側にも効かせるには、下の内容を <code class="mono">resident/config.json</code> の同名キーに貼り付けて常駐監視を再起動してください（保存後の内容が出ます）。</p>' +
@@ -987,6 +1053,7 @@
         if (!window.magnetHub?.wipeAll) { toast("完全削除はアプリ版でのみ使えます", "error"); return; }
         try { await window.magnetHub.wipeAll(); } catch (e) { toast(e.message, "error"); }
       });
+      wireBgCard(view);
       $$('input[name="upd-channel"]', view).forEach((el) => el.addEventListener("change", () => {
         if (!el.checked) return;
         try { localStorage.setItem(UPD_CHANNEL_KEY, el.value === "beta" ? "beta" : "stable"); } catch (e) { toast("更新チャンネルを保存できませんでした", "error"); return; }
@@ -1745,54 +1812,7 @@
   setInterval(poll, 30000);
 })();
 
-/* 大自然ローテーション背景: 6分ごとにクロスフェード（reduced-motion・非表示・省データでは静止） */
-(() => {
-  const bg = document.querySelector(".forest-bg");
-  if (!bg) return;
-  const ROTATE_MS = 360000;
-  const scenes = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `/nature-${n}.jpg`);
-  const slides = [0, 1].map(() => {
-    const d = document.createElement("div");
-    d.className = "nature-slide";
-    bg.insertBefore(d, bg.firstChild);
-    return d;
-  });
-  let idx = Math.floor(Date.now() / ROTATE_MS) % scenes.length;
-  let cur = 0;
-  const show = (slide, i) => {
-    slide.style.backgroundImage = `url("${scenes[i]}")`;
-    slide.classList.toggle("alt", i % 2 === 1);
-    slide.classList.add("on");
-  };
-  show(slides[0], idx);
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  if (navigator.connection && navigator.connection.saveData) return;
-  /* 次の1枚は切り替え直前に読み込み・デコードしてから表示（待機中に画像を抱えない、切替時のカクつき防止） */
-  const ready = (i) => {
-    const im = new Image(); im.src = scenes[i];
-    return (im.decode ? im.decode() : Promise.resolve()).catch(() => {});
-  };
-  let timer = 0;
-  const step = () => {
-    timer = 0;
-    if (document.hidden) return; /* 非表示中は止める（表示に戻ったら再開） */
-    const i = (idx + 1) % scenes.length;
-    ready(i).then(() => {
-      if (document.hidden) return;
-      idx = i;
-      const next = slides[1 - cur];
-      show(next, idx);
-      slides[cur].classList.remove("on");
-      cur = 1 - cur;
-      arm();
-    });
-  };
-  const arm = () => { if (!timer && !document.hidden) timer = setTimeout(step, ROTATE_MS); };
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) { clearTimeout(timer); timer = 0; } else arm();
-  });
-  arm();
-})();
+/* 背景（映像／写真ローテーション／静止）は bg-player.js（v35）。設定は「設定 → 背景」 */
 
 /* Liquid Glass: 光の追従 / タブの滑るインジケータ / 数字カウントアップ */
 (() => {

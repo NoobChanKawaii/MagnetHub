@@ -25,17 +25,20 @@ const PHOTO = [
 ];
 
 test('バージョン目印は v17（src と www の両方）', () => {
-  assert.equal(APP_VERSION, '2026-12-11 login-gate v34');
+  assert.equal(APP_VERSION, '2026-12-11 login-gate v35');
   assert.match(read('../www/src/session.js'), /login-gate v\$\{NUMERIC_VERSION\}`/);
 });
 
 test('3点形式: 何の連絡か／締切・日時／すること（写真の実例）', () => {
   const [a, b, c] = PHOTO.map(it => brief(it, { now: NOW }));
-  assert.deepEqual([a.what, a.when, a.todo], ['冬期オンライン説明会', '締切 12/12 23:59', '応募する']);
-  assert.equal(a.text, '冬期オンライン説明会｜締切 12/12 23:59｜応募する');
+  // v35: 締切は残り日数だけを主表示（正確な日時は exact）
+  assert.deepEqual([a.what, a.when, a.todo], ['冬期オンライン説明会', '締切 ' + (a.days_left ? 'あと' + a.days_left + '日' : '今日'), '応募する']);
+  assert.equal(a.exact, '締切 12/12 23:59');
+  assert.equal(a.text, '冬期オンライン説明会｜' + a.when + '｜応募する');
   assert.equal(b.what, 'プログラミング講座');
   assert.equal(c.what, '進路希望調査の提出');
-  assert.deepEqual([c.when, c.todo], ['締切 12/18', '提出する']);
+  assert.deepEqual([c.exact, c.todo], ['締切 12/18', '提出する']);
+  assert.match(c.when, /^締切 あと\d+日$/);
 });
 
 test('記号・絵文字コード・装飾記号が残らない', () => {
@@ -47,10 +50,11 @@ test('記号・絵文字コード・装飾記号が残らない', () => {
   assert.equal(stripMarks('🎉 文化祭 ✨'), '文化祭');
 });
 
-test('期限切れは「締切切れ」と明示し、表示上の重要度を参考に下げる（level は保持）', () => {
+test('期限切れは「◯日過ぎ」と明示し、表示上の重要度を参考に下げる（level は保持）', () => {
   const b = brief(PHOTO[1], { now: NOW });
   assert.equal(b.expired, true);
-  assert.match(b.when, /^締切切れ（12\/5 23:59）$/);
+  assert.match(b.when, /^締切 \d+日過ぎ$/); // v35: 日時の羅列をやめ、過ぎた日数だけ
+  assert.equal(b.exact, '締切 12/5 23:59');
   assert.equal(b.display_level, 'low');
   const ok = brief(PHOTO[0], { now: NOW });
   assert.equal(ok.expired, false);

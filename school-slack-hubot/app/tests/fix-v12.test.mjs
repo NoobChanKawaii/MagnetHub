@@ -199,11 +199,11 @@ test('軽量化: 背景の常時アニメ停止・ぼかし削減・回転間隔
     assert.match(blk, /\.pill, \.chip, \.badge[\s\S]*backdrop-filter: none !important/, p);
     assert.match(blk, /@media \(prefers-reduced-motion: reduce\)/, p);
   }
-  for (const p of ['../www/app.js', '../../site/static/app.js']) {
-    const js = read(p);
-    const rot = js.slice(js.indexOf('大自然ローテーション背景'), js.indexOf('Liquid Glass: 光の追従'));
-    assert.match(rot, /ROTATE_MS = 360000/, p);
-    assert.match(rot, /visibilitychange[\s\S]*clearTimeout\(timer\)/, p);
+  // v35: 写真ローテーションは背景映像と一緒に bg-player.js へ移設（写真は映像のフォールバックも兼ねる）
+  for (const p of ['../www/bg-player.js', '../../site/static/bg-player.js']) {
+    const rot = read(p);
+    assert.match(rot, /PHOTO_MS = 360000/, p);
+    assert.match(rot, /visibilitychange[\s\S]*clearTimeout\(pTimer\)/, p);
     assert.match(rot, /prefers-reduced-motion: reduce/, p);
     assert.doesNotMatch(rot, /setInterval/, p);
   }

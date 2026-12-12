@@ -1,7 +1,8 @@
 // 定期チェック1回分: 収集→名寄せ→判定→暗号化ストア保存→通知候補。
 // 個人情報は端末内のみ。外部送信コードは持たない。通知は候補を返すだけ（表示はOS層）。
 import { collectAll, loginItemId } from './collectors.js';
-import { group, mergeGroup } from './core/hub.js';
+import { group, mergeGroup, dedupExact, relate, looseSignature } from './core/hub.js';
+import { extractDeadline } from './core/deadline.js';
 import { judgeItem, actionEvidence } from './core/judge.js';
 import { summarize, brief } from './core/summary.js';
 import { defaultProfiles, normalizeProfiles } from './core/filters.js';
@@ -16,7 +17,8 @@ export async function loadProfiles(store) {
 
 /** 保存済み項目を名寄せ・判定して表示順に並べる（定期チェックと画面で共通）。 */
 export function judgeAll(raw, profile, judgeOpt = {}) {
-  return group(raw.map(it => ({ ...it }))).map(g => {
+  // ①100%同じもの（同じID・完全一致）だけ統合 ②別の連絡網の同じ連絡を束ねる ③判定 ④似た再通知を見分ける
+  return relate(group(dedupExact(raw.map(it => ({ ...it }))), judgeOpt.mergeWindowHours, judgeOpt.mergeThreshold).map(g => {
     const merged = mergeGroup(g);
     const judged = judgeItem(merged, {
       blocks: profile.blocks, strictProfile: profile.strict === true || profile.id === 'focus', thresholds: judgeOpt.thresholds,
@@ -38,7 +40,7 @@ export function judgeAll(raw, profile, judgeOpt = {}) {
     const b = brief({ ...merged, ...judged, level }, { now: judgeOpt.now ?? Date.now() });
     return { ...merged, ...judged, score, level,
       local_ai: ai, summary: summarize(full), brief: b, display_level: b.display_level, expired: b.expired, score_breakdown: bd };
-  }).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  })).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
 /**
@@ -73,10 +75,32 @@ export async function runCollection(collectors, store, opt = {}) {
       if (it.source === src && !it.read && !freshIds.has(id) && it.kind !== 'login_required') byId.set(id, { ...it, read: true });
     }
   }
+  // 既読の連絡と「数字・残り日数だけ違う」同じ締切の再通知は、届いた時点で既読扱い（新着バッジを増やさない）
+  const readFamilies = new Map();
+  const famKey = (it) => JSON.stringify([it.source, String(it.channel || it.sender || '').normalize('NFKC').toLowerCase().trim(), looseSignature(it.title, it.body)]);
+  const dueOf = (it) => extractDeadline((it.title || '') + '\n' + (it.body || ''), it.created_at)?.due ?? null;
+  for (const it of byId.values()) {
+    if (!it.read || it.kind === 'login_required' || Array.from(looseSignature(it.title, it.body)).length < 8) continue;
+    const k = famKey(it);
+    if (!readFamilies.has(k)) readFamilies.set(k, []);
+    readFamilies.get(k).push(dueOf(it));
+  }
   for (const it of fresh) {
     const old = byId.get(it.id);
-    // 既読はサービス側・アプリ側どちらかで読んだら既読（サービスで読んだ分も画面の未読数から減る）
-    byId.set(it.id, old ? { ...it, read: Boolean(it.read || old.read), starred: Boolean(it.starred || old.starred) } : it);
+    if (old) {
+      // 既読はサービス側・アプリ側どちらかで読んだら既読（サービスで読んだ分も画面の未読数から減る）
+      const keepTime = it.kind === 'login_required' || !it.ts; // 毎回「今」の時刻で届く項目は最初の時刻を保つ（毎周期「新着」に見えないように）
+      byId.set(it.id, { ...it, read: Boolean(it.read || old.read), starred: Boolean(it.starred || old.starred),
+        ...(keepTime ? { ts: old.ts || it.ts, created_at: old.created_at ?? it.created_at } : {}) });
+      continue;
+    }
+    const dues = !it.read && it.kind !== 'login_required' ? readFamilies.get(famKey(it)) : null;
+    if (dues) {
+      const due = dueOf(it);
+      // 締切が変わった再送（両方に締切があって違う）は「更新」なので未読のまま
+      if (due === null || dues.some(d => d === null || d === due)) { byId.set(it.id, { ...it, read: true, auto_read: 'same-reminder' }); continue; }
+    }
+    byId.set(it.id, it);
   }
   const all = [...byId.values()].sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, MAX_ITEMS);
   const judged = judgeAll(all, profile, judgeOpt);

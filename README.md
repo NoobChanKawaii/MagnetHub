@@ -18,3 +18,6 @@
 
 **Windows / ソースから**: Releases の **MagnetHub-PC.zip** を使ってください。
 GitHubの「Code → Download ZIP」は実行権限が落ちて `permission denied` になるため使わないでください。
+
+解凍したら、**コマンドプロンプト（Windows）／ターミナル（Mac）を開き、`起動-Windows.bat`（Mac は `起動-Mac.command`）を画面へドラッグ&ドロップして Enter** を押します。
+動かないときは先に `call `（Mac は `bash `）と半角スペースを入力してから、ドラッグ&ドロップ→Enter。詳しくは [BUILD-PC.md](BUILD-PC.md)。

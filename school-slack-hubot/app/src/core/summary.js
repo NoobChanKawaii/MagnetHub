@@ -238,8 +238,15 @@ export function displayLevel(level, when) {
 export function brief(it, { now = Date.now() } = {}) {
   const what = whatOf(it);
   const w = whenOf(it, now);
-  const when = w ? (w.expired ? `${w.kind === '締切' ? '締切切れ' : '終了'}（${w.label}）` : `${w.kind} ${w.label}`) : '';
+  // 締切は残り日数だけを主表示（あと◯日／今日／◯日過ぎ）。正確な日時は exact に残し、詳細で見せる
+  let when = '', days_left = null;
+  if (w?.kind === '締切') {
+    const d = new Date(w.at);
+    const n = new Date(now);
+    days_left = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5);
+    when = '締切 ' + (days_left > 0 ? `あと${days_left}日` : days_left < 0 ? `${-days_left}日過ぎ` : w.expired ? '今日（時刻を過ぎました）' : '今日');
+  } else if (w) when = w.expired ? `終了（${w.label}）` : `${w.kind} ${w.label}`;
   const todo = w?.expired && w.kind === '締切' ? '対応不要（締切切れ）' : todoOf(it);
   const display_level = displayLevel(it?.level, w);
-  return { what, when, todo, expired: Boolean(w?.expired), display_level, text: [what, when, todo].filter(Boolean).join('｜') };
+  return { what, when, todo, expired: Boolean(w?.expired), display_level, days_left, exact: w ? `${w.kind} ${w.label}` : '', text: [what, when, todo].filter(Boolean).join('｜') };
 }

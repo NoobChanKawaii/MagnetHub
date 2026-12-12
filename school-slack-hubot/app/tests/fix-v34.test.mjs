@@ -51,11 +51,12 @@ function server(served) {
 }
 const okInvoke = (zipFor) => async (cmd, args) => (cmd === 'download_update_file' ? { sha256: zipFor(args.url) } : undefined);
 
+// v35 以降も通るよう、v34 以上で版上げ一式が互いに揃っていることを見る（v35 で固定値から変更）
 test('v34 版上げ一式が揃っている', () => {
-  assert.equal(APP_VERSION, '34');
-  assert.equal(read('../../version.txt').trim(), '34');
-  if (DEV) assert.equal(read('../../publish/version.txt').trim(), '34');
-  assert.match(read('../src-tauri/tauri.conf.json'), /"version": "34\.0\.0"/);
+  assert.ok(Number(APP_VERSION) >= 34, APP_VERSION);
+  assert.equal(read('../../version.txt').trim(), APP_VERSION);
+  if (DEV) assert.equal(read('../../publish/version.txt').trim(), APP_VERSION);
+  assert.equal(JSON.parse(read('../src-tauri/tauri.conf.json')).version, `${APP_VERSION}.0.0`);
 });
 
 test('v34 チャンネル: 既定は安定版。ベータを選んだ時だけベータ manifest を見る', () => {
