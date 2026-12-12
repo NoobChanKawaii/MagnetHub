@@ -29,14 +29,18 @@ export async function runAppUpdate(env = globalThis) {
   const doc = env.document;
   let bar = null;
   let r;
+  let channel = 'stable';
   try {
-    const { checkAndApplyAppUpdate } = await import('./app-updater.js');
+    const { checkAndApplyAppUpdate, getUpdateChannel, manifestUrlsForChannel } = await import('./app-updater.js');
+    // 更新チャンネルは起動時に1回だけ読む（設定画面での切替は次回起動の確認から有効）
+    channel = getUpdateChannel(env.localStorage);
     r = await checkAndApplyAppUpdate({
-      onStatus: (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${v}）に更新しています…自動で再起動します。`); },
+      ...manifestUrlsForChannel(channel),
+      onStatus: (v) => { bar = showUpdateBar(doc, `MagnetHub の新しい版（v${v}${channel === 'beta' ? '・ベータ' : ''}）に更新しています…自動で再起動します。`); },
     });
   } catch { r = { status: 'error', reason: 'error', message: '更新を確認できませんでした' }; }
   // 診断用に結果の種類だけ残す（個人情報なし）
-  try { env.localStorage?.setItem('mh_update_last', JSON.stringify({ at: new Date().toISOString(), status: r.status, reason: r.reason ?? null, version: r.version ?? null })); } catch { /* 無視 */ }
+  try { env.localStorage?.setItem('mh_update_last', JSON.stringify({ at: new Date().toISOString(), status: r.status, reason: r.reason ?? null, version: r.version ?? null, channel })); } catch { /* 無視 */ }
   const text = updateResultText(r);
   if (!text) { if (r.status !== 'applying' && bar) bar.remove(); return r; }
   // 署名・通信の失敗で新版の有無すら分からない時は、利用者の操作が要らないので静かに次回へ

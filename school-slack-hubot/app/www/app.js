@@ -15,6 +15,10 @@
   const KIND = { dm_unread: "DM", mention: "メンション", watch_unread: "監視チャンネル", notification: "通知", channel_post: "チャンネル投稿", mail: "メール", nlobby_notice: "N Lobbyお知らせ", schedule: "時間割", login_required: "ログイン切れ", login_ok: "ログイン復旧" };
   const SOURCE = { slack: "Slack", gmail: "Gmail", nlobby: "N Lobby" };
   const SOURCE_KEYS = ["slack", "gmail", "nlobby"];
+  // アプリ単体更新のチャンネル（端末内設定。src/app-updater.js の UPDATE_CHANNEL_KEY と同じキー）
+  const UPD_CHANNEL_KEY = "mh_update_channel";
+  const updChannel = () => { try { return localStorage.getItem(UPD_CHANNEL_KEY) === "beta" ? "beta" : "stable"; } catch (e) { return "stable"; } };
+  const updChannelSuffix = () => (updChannel() === "beta" ? "（ベータ）" : "");
   const ICON = {
     star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
     send: '<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6z"/></svg>',
@@ -868,6 +872,11 @@
         "</div></section>" +
         // 遠隔アップデート
         '<section class="card" id="s-upd"><div class="card-h"><h2>遠隔アップデート</h2><span class="muted small">配布元の更新を定期確認して自動で最新にする</span></div><div class="card-b">' +
+        // アプリ単体更新のチャンネル（アプリ版のみ。端末内だけに保存し、次回起動時の更新確認から有効）
+        (legacy ? "" : '<div class="field" id="upd-channel" role="radiogroup" aria-label="更新チャンネル"><span>更新チャンネル（この端末だけの設定）</span>' +
+          '<div class="btn-flex"><label class="check"><input type="radio" name="upd-channel" value="stable"' + (updChannel() === "stable" ? " checked" : "") + '>安定版</label>' +
+          '<label class="check"><input type="radio" name="upd-channel" value="beta"' + (updChannel() === "beta" ? " checked" : "") + '>ベータ版（試行用）</label></div>' +
+          '<p class="note small">ベータ版は試行中の版で、不安定な場合があります（案内された人だけ選んでください）。切り替えは次回起動時の更新確認から有効です。ベータ版から安定版に戻しても版は下がらず、安定版が追いつくまで今の版のまま使います。</p></div>') +
         '<label class="field"><span>更新元URL（マニフェスト。https:// のみ。空なら確認しない）</span><input type="text" data-path="update.manifest_url" value="' + h(s.update.manifest_url) + '" placeholder="配布元から案内された https://…/manifest.json"></label>' +
         '<div class="form-grid"><label class="check"><input type="checkbox" data-path="update.auto_apply" ' + (s.update.auto_apply ? "checked" : "") + ">更新があれば自動で適用する</label>" +
         '<label class="field"><span>確認の間隔（分）</span><input type="number" data-path="update.check_minutes" min="5" max="1440" value="' + s.update.check_minutes + '"></label></div>' +
@@ -978,6 +987,12 @@
         if (!window.magnetHub?.wipeAll) { toast("完全削除はアプリ版でのみ使えます", "error"); return; }
         try { await window.magnetHub.wipeAll(); } catch (e) { toast(e.message, "error"); }
       });
+      $$('input[name="upd-channel"]', view).forEach((el) => el.addEventListener("change", () => {
+        if (!el.checked) return;
+        try { localStorage.setItem(UPD_CHANNEL_KEY, el.value === "beta" ? "beta" : "stable"); } catch (e) { toast("更新チャンネルを保存できませんでした", "error"); return; }
+        toast(el.value === "beta" ? "ベータ版に切り替えました（次回起動時の更新確認から有効）" : "安定版に切り替えました（次回起動時から。版は下がりません）", "ok");
+        refreshUpdate();
+      }));
       $("#reset-all").addEventListener("click", async () => {
         if (!confirm("すべての設定を初期値に戻します。よろしいですか？")) return;
         try {
@@ -1162,7 +1177,7 @@
     }
     const u = updInfo, avail = Object.keys(u.available || {}).length;
     el.classList.toggle("has-update", !!(avail || u.restart_required));
-    el.innerHTML = '<span class="ver">v' + h(u.versions.app) + "</span>" +
+    el.innerHTML = '<span class="ver">v' + h(u.versions.app) + h(updChannelSuffix()) + "</span>" +
       (u.restart_required ? '<span class="upd-flag">再起動で反映</span>' : avail ? '<span class="upd-flag">更新あり</span>' : "") +
       '<span class="small muted">' + (u.configured ? "最終確認 " + h(u.last_check ? fmtTime(u.last_check) : "—") : "更新元 未設定") + "</span>";
     el.title = "MagnetHub " + u.versions.app + "／プリセット " + u.versions.presets + "／ルール " + u.versions.rules + "（" + (UPD_RESULT[u.last_result] || u.last_result) + "）";
@@ -1175,7 +1190,7 @@
       '<div class="right"><button class="btn sm" id="upd-check"' + (u.configured ? "" : " disabled") + ">今すぐ確認</button>" +
       (avail.length && !u.auto_apply ? ' <button class="btn sm primary" id="upd-apply">更新を適用</button>' : "") + "</div></div><div class=\"card-b\">" +
       '<div class="status-grid">' +
-      '<div class="stat"><div class="k">現在のバージョン</div><div class="v">' + h(u.versions.app) + '</div><div class="d">プリセット ' + h(u.versions.presets) + "／ルール " + h(u.versions.rules) + "</div></div>" +
+      '<div class="stat"><div class="k">現在のバージョン</div><div class="v">' + h(u.versions.app) + h(updChannelSuffix()) + '</div><div class="d">プリセット ' + h(u.versions.presets) + "／ルール " + h(u.versions.rules) + "</div></div>" +
       '<div class="stat"><div class="k">最終確認</div><div class="v">' + h(u.last_check ? fmtTime(u.last_check) : "—") + '</div><div class="d">' + h(UPD_RESULT[u.last_result] || u.last_result) + "</div></div>" +
       '<div class="stat"><div class="k">更新あり</div><div class="v">' + (avail.length ? '<span class="dot warn"></span>' + avail.length + " 件" : u.restart_required ? '<span class="dot warn"></span>再起動で反映' : '<span class="dot good"></span>なし') + '</div><div class="d">' +
       h(avail.map(([k, v]) => comp[k] + " " + v).join("、") || (u.last_applied ? "前回の適用 " + fmtTime(u.last_applied.at) : "")) + "</div></div>" +
