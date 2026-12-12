@@ -86,10 +86,11 @@ test('UI: 一覧は summary を使い、詳細ドロワーは全文（site と w
 });
 
 // ---------- 2. 判定APIの除去 ----------
-test('UI: 判定API・Gemini 前提の表示や設定欄がない', () => {
+test('UI: 判定APIはない。Geminiはコンシェルジュ任意接続（指示文のみ）だけ', () => {
   for (const [p, js] of [['site', siteJs()], ['www', read('../www/app.js')]]) {
-    assert.doesNotMatch(js, /gemini|GEMINI_API_KEY|judge\.provider|judge\.api_key_env|judge\.send_message_text|api_key_present/i, p);
+    assert.doesNotMatch(js, /GEMINI_API_KEY|judge\.provider|judge\.api_key_env|judge\.send_message_text|api_key_present/i, p);
     assert.doesNotMatch(js, /<h2>判定API<\/h2>|<dt>判定API<\/dt>|"判定API"\]/, p);
+    assert.match(js, /連絡の本文・件名は端末から出しません|連絡本文は送りません/, p);
   }
 });
 test('アプリの設定・状態の判定は端末内のみ（保存済みの古い判定API設定も無効化）', async () => {
@@ -101,10 +102,17 @@ test('アプリの設定・状態の判定は端末内のみ（保存済みの�
   assert.equal(st.judge.external, false);
   assert.equal(st.queue.exists, false); assert.equal(st.state.exists, false);
 });
-test('端末内処理（src/）に外部AI・判定APIへの送信コードがない', () => {
+test('外部AI送信は concierge-ai.js だけ（判定・要約は端末内のみ）', () => {
   const dir = new URL('../src/', here);
   const files = [...readdirSync(dir).map((f) => 'src/' + f), ...readdirSync(new URL('core/', dir)).map((f) => 'src/core/' + f)].filter((f) => f.endsWith('.js'));
-  for (const f of files) assert.doesNotMatch(read('../' + f), /generativelanguage|gemini|openai|anthropic\.com/i, f);
+  for (const f of files) {
+    if (f === 'src/concierge-ai.js') continue;
+    assert.doesNotMatch(read('../' + f), /generativelanguage|openai|anthropic\.com/i, f);
+  }
+  // 判定・要約系は Gemini の語すら持たない
+  for (const f of ['src/local-ai.js', 'src/pipeline.js', 'src/core/judge.js', 'src/core/summary.js', 'src/core/importance.js']) {
+    assert.doesNotMatch(read('../' + f), /gemini/i, f);
+  }
 });
 
 // ---------- 3. 重要度の調整 ----------

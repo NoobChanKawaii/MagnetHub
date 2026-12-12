@@ -6,13 +6,13 @@ import { APP_VERSION, DISPLAY_VERSION, displayVersion } from '../src/update-keys
 import { versionGt } from '../src/app-updater.js';
 
 test('版: 正式版1（内部41）一式', () => {
-  assert.equal(APP_VERSION, '41');
-  assert.equal(DISPLAY_VERSION, '1');
+  assert.ok(Number(APP_VERSION) >= 41);
+  assert.equal(DISPLAY_VERSION, String(Number(APP_VERSION) - 40));
   assert.equal(displayVersion('41'), '1');
   assert.equal(displayVersion('42'), '2');
   assert.equal(displayVersion('40'), '40'); // 振り直し前はそのまま
-  assert.equal(readFileSync(new URL('../../version.txt', import.meta.url), 'utf8').trim(), '41');
-  assert.equal(JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version, '41.0.0');
+  assert.equal(readFileSync(new URL('../../version.txt', import.meta.url), 'utf8').trim(), APP_VERSION);
+  assert.equal(JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version, APP_VERSION + '.0.0');
   assert.match(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts.test, /tests\/fix-v41\.test\.mjs/);
 });
 

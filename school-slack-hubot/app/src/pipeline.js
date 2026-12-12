@@ -30,6 +30,7 @@ export function judgeOptFromSettings(settings = {}, extra = {}) {
       .filter(c => c && chName(c.name) && ['high', 'low'].includes(c.priority)).map(c => [chName(c.name), c.priority])),
     excludedChannels: (Array.isArray(s.excluded_channels) ? s.excluded_channels : []).map(chName).filter(Boolean),
     unjoinedRequiresInterest: s.scope?.unjoined_requires_interest !== false,
+    onlyImportant: s.extras?.only_important === true,
     mergeWindowHours: clampInt(s.hub?.merge?.window_hours, 1, 24 * 14, 72),
     mergeThreshold: s.hub?.merge?.enabled === false ? 2 : (Number(s.hub?.merge?.threshold) > 0 ? Number(s.hub.merge.threshold) : 0.6),
     ...extra,
@@ -97,16 +98,19 @@ export function judgeAll(raw, profile, judgeOpt = {}) {
       for (const l of pol.lines) bd.push(l);
       score = pol.score;
     }
-    let hidden = judged.hidden;
-    if (!hidden && !system && !merged.is_dm && merged.channel && excluded.has(String(merged.channel).normalize('NFKC').toLowerCase())) {
-      hidden = { kind: 'excluded', label: `除外チャンネル（#${merged.channel}）` };
-    }
     const full = merged.body || merged.title || '';
     const level = score >= th.high ? 'high' : score >= th.medium ? 'medium' : 'low';
     // 一覧用の3点（何の連絡か／締切・日時／すること）。期限切れは表示上「参考」（level/score は内部保持）
     const b = brief({ ...merged, ...judged, level }, { now: nowMs });
     // 当日でも時刻を過ぎた締切（brief が「締切 今日（時刻を過ぎました）」）も過ぎた扱い
     const past = pastDue || (b.expired && /^締切/.test(b.when) && judged.deadline?.due && judged.deadline.due <= localDay(nowMs));
+    let hidden = judged.hidden;
+    if (!hidden && !system && judgeOpt.onlyImportant && (level !== 'high' || past)) {
+      hidden = { kind: 'only-important', label: '最重要のみ表示中（コンシェルジュで解除できます）' };
+    }
+    if (!hidden && !system && !merged.is_dm && merged.channel && excluded.has(String(merged.channel).normalize('NFKC').toLowerCase())) {
+      hidden = { kind: 'excluded', label: `除外チャンネル（#${merged.channel}）` };
+    }
     return { ...merged, ...judged, score, level, hidden, excluded: hidden?.kind === 'excluded',
       deadline: past ? null : judged.deadline, deadline_past: past ? judged.deadline : null,
       local_ai: ai, signals: sig, summary: summarize(full), brief: b, display_level: b.display_level, expired: b.expired, score_breakdown: bd };

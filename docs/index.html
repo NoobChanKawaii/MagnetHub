@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MagnetHub — 連絡は、要点だけでいい。</title>
-<meta name="description" content="Slack・Gmail・N Lobbyの連絡を要点だけに。MagnetHubは正式版 v1 の非公式アプリです。">
+<meta name="description" content="Slack・Gmail・N Lobbyの連絡を要点だけに。MagnetHubは正式版 v2 の非公式アプリです。">
 <meta property="og:title" content="MagnetHub — 連絡は、要点だけでいい。"><meta property="og:url" content="https://noobchankawaii.github.io/MagnetHub/">
 <style>
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#0d2b21;background:#f4fbf7;overflow-x:hidden}
@@ -52,8 +52,43 @@ input[type=range]{width:100%;accent-color:#059669;height:36px}
 .reveal{opacity:0;transform:translateY(34px);transition:.8s cubic-bezier(.2,.8,.2,1)}.reveal.in{opacity:1;transform:none}
 @media(max-width:760px){nav.links a:not(.badge){display:none}.notif{display:none}.stats,.point,.cards,.steps{grid-template-columns:1fr}section{padding:84px 18px}.bubble{max-width:92%}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto}.reveal{opacity:1;transform:none}}
+
+/* Liquid Glass（liquidglass.onemorethink.dev の発想をCSS/JSで吸収）: 押すと膨らむボタン、
+   レンズのように開くスライダーのつまみ、ポインタに追うガラスの光。静止時はアニメーションなし。 */
+:root{--spring:cubic-bezier(.34,1.56,.64,1)}
+nav,.demo,.chat,.card,.step,.scene .glass,.point div,.bubble{
+ background:linear-gradient(145deg,rgba(255,255,255,.72),rgba(255,255,255,.38));
+ backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);
+ border:1px solid rgba(255,255,255,.65);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -12px 24px rgba(16,185,129,.08),0 24px 70px rgba(13,43,33,.12)}
+nav{border-width:0 0 1px}
+.pill,.chip,.ask button,.badge{position:relative;overflow:hidden;transition:transform .45s var(--spring),box-shadow .45s var(--spring)}
+.pill:hover,.chip:hover,.ask button:hover{transform:scale(1.05)}
+.pill:active,.chip:active,.ask button:active{transform:scale(.96)}
+.pill:after,.chip:after,.ask button:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+ background:radial-gradient(120px circle at var(--gx,50%) var(--gy,50%),rgba(255,255,255,.55),transparent 65%);opacity:0;transition:opacity .3s}
+.pill:hover:after,.chip:hover:after,.ask button:hover:after{opacity:1}
+.chip.on{background:linear-gradient(145deg,rgba(16,185,129,.92),rgba(5,150,105,.82));color:#fff;border-color:rgba(255,255,255,.5);
+ box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 10px 28px rgba(5,150,105,.35)}
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:10px;border-radius:99px;
+ background:linear-gradient(90deg,rgba(16,185,129,.55),rgba(94,234,212,.35));box-shadow:inset 0 1px 3px rgba(13,43,33,.18)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:34px;height:34px;margin-top:-12px;border-radius:50%;
+ background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.95),rgba(255,255,255,.35) 55%,rgba(16,185,129,.35));
+ border:1px solid rgba(255,255,255,.8);backdrop-filter:blur(6px);
+ box-shadow:inset 0 1px 2px #fff,0 8px 24px rgba(13,43,33,.25);transition:transform .45s var(--spring);cursor:grab}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.35);cursor:grabbing}
+input[type=range]::-moz-range-track{height:10px;border-radius:99px;background:linear-gradient(90deg,rgba(16,185,129,.55),rgba(94,234,212,.35))}
+input[type=range]::-moz-range-thumb{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.8);
+ background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.95),rgba(255,255,255,.35) 55%,rgba(16,185,129,.35));
+ box-shadow:inset 0 1px 2px #fff,0 8px 24px rgba(13,43,33,.25);transition:transform .45s var(--spring);cursor:grab}
+.long .drop{display:inline-block;transition:opacity .25s,filter .25s,transform .45s var(--spring);transform-origin:left center}
+.long .keep{display:inline-block;transition:transform .45s var(--spring),background .3s;border-radius:8px}
+.point{opacity:.25;transform:translateY(10px) scale(.98);transition:all .6s var(--spring)}
+.point.done{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){.pill,.chip,.ask button,.long .drop,.long .keep,.point{transition:none}}
 </style></head><body>
-<nav><div class="logo"><i>M</i>MagnetHub</div><div class="links"><a href="#feel">体験する</a><a href="#features">できること</a><a href="spec.html">仕様書</a><a class="badge" href="#final">正式版 v1</a></div></nav>
+<nav><div class="logo"><i>M</i>MagnetHub</div><div class="links"><a href="#feel">体験する</a><a href="#features">できること</a><a href="spec.html">仕様書</a><a class="badge" href="#final">正式版 v2</a></div></nav>
 
 <header class="hero" id="hero"><canvas id="field"></canvas>
 <div class="notif" style="left:6%;top:18%" data-x="6" data-y="18"><span class="src slack">SLACK</span><b>@channel 全体連絡</b>また自分は関係なさそう…</div>
@@ -63,7 +98,7 @@ input[type=range]{width:100%;accent-color:#059669;height:36px}
 <div class="hero-in"><div class="magnet">M</div><div class="eyebrow">SLACK · GMAIL · N LOBBY</div>
 <h1>通知の海に、<br><span class="grad">静けさを。</span></h1>
 <p class="lead">3つの連絡網を、ひとつの磁石で。<br>MagnetHubは、大事な連絡だけを引き寄せて、<br>一行の要点にして届けます。</p>
-<a class="pill" href="#feel">さわって体験する ↓</a><p class="note">非公式アプリ／正式版 v1。</p></div></header>
+<a class="pill" href="#feel">さわって体験する ↓</a><p class="note">非公式アプリ／正式版 v2。</p></div></header>
 
 <section><div class="wrap reveal"><div class="kicker">THE IDEA</div><h2>連絡は、<br>要点だけでいい。</h2>
 <p class="sub">メンションが付いていても、関係ない連絡がある。メンションがなくても、絶対に見落とせない連絡がある。MagnetHubは、その「ムラ」ごと片付けます。</p>
@@ -80,7 +115,7 @@ input[type=range]{width:100%;accent-color:#059669;height:36px}
 
 <section id="feel"><div class="wrap reveal"><div class="kicker">TRY IT</div><h2>ぎゅっと、<br>圧縮してみて。</h2>
 <p class="sub">スライダーを右へ。あいさつも、言い回しも、全部脱ぎ捨てて。残るのは「なんの話か」「いつまでか」「何をすればいいか」だけ。</p>
-<div class="demo"><p class="long" id="long">生徒の皆さんへ。いつもお疲れさまです。<b>後期レポートの提出</b>について、改めてお知らせします。提出締切は今週の<b>金曜日 23:59</b>です。提出は各科目のページから行ってください。締切を過ぎた場合は受け付けられませんので、<b>未提出の人は必ず提出</b>してください。なお、提出後の修正については各科目の案内を……</p>
+<div class="demo"><p class="long" id="long"><span class="drop">生徒の皆さんへ。いつもお疲れさまです。</span><b class="keep">後期レポートの提出</b><span class="drop">について、改めてお知らせします。提出締切は今週の</span><b class="keep">金曜日 23:59</b><span class="drop">です。提出は各科目のページから行ってください。締切を過ぎた場合は受け付けられませんので、</span><b class="keep">未提出の人は必ず提出</b><span class="drop">してください。なお、提出後の修正については各科目の案内を……</span></p>
 <input type="range" id="compress" min="0" max="100" value="0" aria-label="圧縮率">
 <div class="point"><div><small>なんの連絡？</small><strong>後期レポート提出</strong></div><div><small>いつまで？</small><strong>金曜 23:59</strong></div><div><small>やること</small><strong>まだなら出す</strong></div></div>
 <p class="note" id="chars">165字 → スライダーで圧縮</p></div></div></section>
@@ -106,11 +141,12 @@ input[type=range]{width:100%;accent-color:#059669;height:36px}
 </div></div></section>
 
 <section><div class="wrap reveal"><div class="kicker">CONCIERGE</div><h2>話しかけるだけで、<br>整う。</h2>
-<p class="sub">フィルター操作と整理整頓だけを任せられる、アプリの中のコンシェルジュ。できないことは、できないと正直に言います。</p>
+<p class="sub">フィルター操作と整理整頓だけを任せられる、アプリの中のコンシェルジュ。自分のGemini APIキーをつなげば、伏せ字にした指示文だけを外部AIに渡して、自然な言い方まで理解します。連絡の本文は、端末から一歩も出ません。できないことは、できないと正直に言います。</p>
 <div class="chat" id="chat"><div class="bubble ai">こんにちは。連絡の見え方、どう整えましょうか？</div>
 <div class="ask"><button data-q="同好会の告知は拾って、全体連絡は弱めて" data-a="了解です。同好会の告知を拾い、@channelの優先度を下げる提案を作りました。適用しますか？">同好会は拾って、全体連絡は弱めて</button>
 <button data-q="締切が近いものを教えて" data-a="近い順に並べました。残り日数だけ表示するので、ひと目で分かります。">締切が近いものを教えて</button>
-<button data-q="重要にしないで" data-a="分かりました。重要には上げません。否定もちゃんと聞き取ります。">重要にしないで</button></div></div></div></section>
+<button data-q="フィルターを最重要の連絡以外来ないように更新" data-a="了解です。最重要だけ表示し、それ以外は新着から外す提案を作りました。今の連絡で何件外れるかも出します。適用しますか？">最重要以外来ないように</button>
+<button data-q="取り消し" data-a="直前の変更を取り消す提案です。適用すれば、さっきの状態に戻ります。">取り消し</button></div></div></div></section>
 
 <section><div class="wrap reveal"><div class="kicker">A WINDOW, NOT A WALL</div><h2>背景は、山。海。<br>水の中。</h2>
 <p class="sub">数分つづく自然映像が、暗転しながら静かに移り変わります。人も、謎の文字も出てきません。表示は60fpsを目指して補間し、重いときは自動で軽くなります。もちろん、止めることもできます。</p>
@@ -122,9 +158,9 @@ input[type=range]{width:100%;accent-color:#059669;height:36px}
 <div class="step"><b>3</b><h3>要点だけ読む</h3><p>重要なものから、一行で。あとは自分の時間へ。</p></div></div></div></section>
 
 <section class="final" id="final"><div class="wrap reveal"><div class="magnet">M</div><h2>連絡は、<br>要点だけでいい。</h2>
-<p class="sub" style="margin:auto">MagnetHub 正式版 v1。</p>
+<p class="sub" style="margin:auto">MagnetHub 正式版 v2。</p>
 <p style="margin-top:30px"><a class="pill" href="spec.html">仕様書を読む</a></p></div></section>
-<footer>MagnetHub（非公式・正式版 v1）／学校公式アプリではありません<br><a href="spec.html">仕様書</a> · <a href="https://github.com/NoobChanKawaii/MagnetHub">ソースコード</a></footer>
+<footer>MagnetHub（非公式・正式版 v2）／学校公式アプリではありません<br><a href="spec.html">仕様書</a> · <a href="https://github.com/NoobChanKawaii/MagnetHub">ソースコード</a></footer>
 
 <script>
 const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&e.target.classList.add('in')),{threshold:.12});
@@ -146,8 +182,17 @@ ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fillStyle='rgba(5,150,105,.45)';ctx
 requestAnimationFrame(tick)})();
 // compression demo
 const range=document.getElementById('compress'),long=document.getElementById('long'),chars=document.getElementById('chars');
-range.addEventListener('input',()=>{const v=+range.value;long.style.opacity=1-v/130;long.style.filter=`blur(${v/28}px)`;
-chars.textContent=v>92?'165字 → 26字。これだけ見ればOK。':`165字 → 約${Math.round(165-(165-26)*v/100)}字`;});
+const drops=long.querySelectorAll('.drop'),keeps=long.querySelectorAll('.keep'),point=document.querySelector('.point');
+range.addEventListener('input',()=>{const v=+range.value,t=v/100;
+drops.forEach((d,i)=>{const k=Math.min(1,Math.max(0,t*1.25-i*.06));d.style.opacity=1-k;d.style.filter=`blur(${k*7}px)`;
+d.style.transform=`scale(${1-k*.55})`;d.style.maxWidth=k>.92?'0':'60em';d.style.overflow='hidden';d.style.verticalAlign='bottom';d.style.whiteSpace=k>.5?'nowrap':'normal'});
+keeps.forEach(k=>{k.style.transform=`scale(${1+t*.22})`;k.style.background=`rgba(94,234,212,${.35+t*.5})`;k.style.margin=`0 ${t*6}px`});
+point.classList.toggle('done',v>92);
+chars.textContent=v>92?'165字 → 26字。残った用語だけ見ればOK。':`165字 → 約${Math.round(165-(165-26)*v/100)}字（用語だけが残っていきます）`;});
+// Liquid Glass: ポインタに追うガラスの光
+document.querySelectorAll('.pill,.chip,.ask button').forEach(el=>el.addEventListener('pointermove',e=>{
+const r=el.getBoundingClientRect();el.style.setProperty('--gx',((e.clientX-r.left)/r.width*100)+'%');
+el.style.setProperty('--gy',((e.clientY-r.top)/r.height*100)+'%')}));
 // filter demo
 const remain=document.getElementById('remain');
 function recount(){let n=38;document.querySelectorAll('.chip.on').forEach(c=>n-=+c.dataset.cut);remain.textContent=Math.max(1,n)}

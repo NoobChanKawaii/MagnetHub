@@ -1622,15 +1622,36 @@
   // セットアップ・使い方（定期チェック基本形。学校アカウント＋フィルターだけで完結）
   // ============================================================
 
-  // コンシェルジュ: アプリ内だけで完結。提案→確認後適用。外部送信なし。
+  // コンシェルジュ: 提案→確認後適用。既定は端末内処理。自分のGemini APIキーを設定した場合だけ、
+  // 伏せ字にした指示文を外部AIに送って翻訳させる（連絡本文は送らない）。
   const conciergeLog = [];
   routes.concierge = async () => {
+    const ai = await api("./api/concierge/ai").catch(() => ({ configured: false }));
     view.innerHTML =
-      '<div class="page-head"><div><h1>コンシェルジュ</h1><p>フィルター操作と整理整頓をお願いできます。変更は提案だけして、適用は確認後です。外部には何も送りません。</p></div></div>' +
+      '<div class="page-head"><div><h1>コンシェルジュ</h1><p>フィルター操作と整理整頓をお願いできます。変更は提案だけして、適用は確認後です。' +
+      (ai.configured ? '外部AI接続中: 送るのは伏せ字にした指示文だけです。連絡の本文・件名は端末から出しません。'
+                     : 'いまは端末内処理です。下で自分のGemini APIキーを設定すると、指示文だけを外部AIに送って賢くなります（連絡本文は送りません）。') + '</p></div></div>' +
       '<section class="card"><div class="card-b" id="cg-log" aria-live="polite"></div>' +
-      '<div class="card-b"><label class="field"><span>お願い（例: 同好会の告知は拾って／雑談の学習を消して／朝の締切まとめを7時にオンにして）</span>' +
-      '<input type="text" id="cg-input" placeholder="同好会の告知は拾って" autocomplete="off"></label>' +
-      '<button class="btn primary" id="cg-send">送る</button></div></section>';
+      '<div class="card-b"><label class="field"><span>お願い（例: 最重要以外来ないように／同好会の告知は拾って／取り消し）</span>' +
+      '<input type="text" id="cg-input" placeholder="最重要以外来ないように" autocomplete="off"></label>' +
+      '<button class="btn primary" id="cg-send">送る</button></div></section>' +
+      '<section class="card"><div class="card-h"><h2>外部AI（任意）</h2><span class="muted small">' + (ai.configured ? '接続中' : '未設定（端末内処理）') + '</span></div><div class="card-b">' +
+      '<p class="note small">自分のGemini APIキーを入れると、コンシェルジュが自然な言い方を理解できるようになります。キーはこの端末内に暗号化して保存し、画面には二度と表示しません。外部AIに送るのは、名前・メール・番号などを伏せた指示文だけです。連絡の本文・件名・送信者一覧は送りません。キーは Google AI Studio（aistudio.google.com/apikey）で無料で作れます。</p>' +
+      '<label class="field"><span>Gemini APIキー</span><input type="password" id="cg-key" placeholder="' + (ai.configured ? '設定済み（変える時だけ入力）' : 'AIza…') + '" autocomplete="off"></label>' +
+      '<button class="btn primary" id="cg-key-save">キーを保存</button> ' +
+      (ai.configured ? '<button class="btn" id="cg-key-clear">接続をやめる</button>' : '') +
+      '</div></section>';
+    $("#cg-key-save").addEventListener("click", async () => {
+      const key = $("#cg-key").value.trim();
+      if (!key) { toast("APIキーを入力してください", "error"); return; }
+      try { await api("./api/concierge/ai", { method: "PUT", body: { apiKey: key } }); toast("外部AIを接続しました", "ok"); routes.concierge(); }
+      catch (e) { toast(e.message, "error"); }
+    });
+    const clearBtn = $("#cg-key-clear");
+    if (clearBtn) clearBtn.addEventListener("click", async () => {
+      await api("./api/concierge/ai", { method: "PUT", body: { clear: true } }).catch(() => {});
+      toast("外部AI接続をやめました（端末内処理に戻ります）", "ok"); routes.concierge();
+    });
     const logEl = $("#cg-log");
     const renderLog = () => {
       logEl.innerHTML = conciergeLog.length ? conciergeLog.map((m, i) =>

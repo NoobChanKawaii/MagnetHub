@@ -9,7 +9,7 @@ const here = new URL('.', import.meta.url);
 const read = (p) => readFileSync(new URL(p, here), 'utf8');
 
 test('バージョン目印は v18', () => {
-  assert.equal(APP_VERSION, '2026-12-11 login-gate v1');
+  assert.match(APP_VERSION, /^2026-12-11 login-gate v\d+$/); // 正式版から表示版（内部-40）
   assert.match(read('../www/src/session.js'), /login-gate v\$\{DISPLAY_VERSION\}`/);
 });
 

@@ -1,10 +1,12 @@
-// コンシェルジュ: アプリ内だけで完結するチャットbot。外部送信なし・端末内処理のみ。
+// コンシェルジュ: 既定は端末内処理のみ。利用者が自分のGemini APIキーを設定した場合だけ、
+// 伏せ字にした指示文を外部AIに送って操作に翻訳させる（連絡本文は送らない。concierge-ai.js）。
 // 自然言語 → フィルター変更/整理の「提案」を作り、適用は確認後（applyProposal）にだけ行う。
 // v40（作り直し）: v39 までの弱点 —「重要にしないで」を“上げる”と読む（否定を無視）、「これ隠して」で「これ」という語をミュート、
 // 「削除して」「返信して」を黙ってミュート扱い、「面談？」の記号付きで検索が空振り、「AとBは拾って」を1語扱い、
 // 取り消しはコンシェルジュの最後の1ブロックだけ — を直した。分からない時は決めつけず確認質問し、できないことは正直に断る。
 import { newId, normalizeProfiles, normalizeBlock, blockMatches } from './core/filters.js';
 import { loadLearning, forgetLearning, resetLearning, learningSummary, LEARNING_KEY } from './learning.js';
+import { askConciergeAi } from './concierge-ai.js';
 
 export const UNDO_KEY = 'concierge_undo';
 const UNDO_MAX = 10;
@@ -123,7 +125,7 @@ const itemLine = (i) => '・' + (i.brief?.text || i.summary || i.title || '(無�
 
 // 読み取り専用で「できない」頼み（黙ってミュート等にすり替えない）
 const CANT_RE = /(送信|送って|返信|返事|投稿|書き込|リアクション|いいね|削除|消去|ログアウト|ログイン|パスワード|退会|申し込んで|申込んで|応募して|提出して|参加登録|連絡して)(して|しといて|しておいて)?(ください|下さい|ほしい|欲しい|おいて|くれ|よ|お願い)?[。！!]*$/;
-const UNDO_RE = /((さっき|直前|最後|今の)(の)?.{0,8}(取り消|戻して|やめて|キャンセル))|元に戻して|もとに戻して|やっぱり(やめ|なし|取り消)|^(取り消して|取消して|戻して|アンドゥ|undo)[。！!]*$/i;
+const UNDO_RE = /((さっき|直前|最後|今の)(の)?.{0,8}(取り消|戻して|やめて|キャンセル))|元に戻して|もとに戻して|やっぱり(やめ|なし|取り消)|^(取り消し|取消|取り消して|取消して|戻して|キャンセル|やっぱなし|なしで|アンドゥ|undo)[。！!]*$/i;
 
 export function parseConcierge(message) {
   const m = String(message ?? '').trim().slice(0, 500);
@@ -157,6 +159,15 @@ export function parseConcierge(message) {
   if (/(集中|大事なものだけ)/.test(m) && /(して|切り替え|モード|プロファイル)/.test(m)) return { intent: 'profile', profile_id: 'focus' };
   if (/(ゆるく|ゆるい|活動も見)/.test(m)) return { intent: 'profile', profile_id: 'relaxed' };
   if (/(標準|普通|いつも通り|いつもどおり)/.test(m) && /(戻|切り替え|プロファイル)/.test(m)) return { intent: 'profile', profile_id: 'standard' };
+  // 最重要のみ表示（「最重要以外来ないように」「重要だけ見せて」／解除は「全部表示に戻して」）
+  if (/(最重要|重要|大事なもの|大事な連絡)(だけ|のみ)(見せて|表示|拾って|にして)?/.test(m)
+      || /(最重要|重要|大事なもの|大事な連絡)(の連絡|のもの|な連絡)?以外.*(来ない|出さない|表示しない|隠して|いらない|更新)/.test(m)) {
+    if (/(やめて|解除|戻して|オフ|なしにして)/.test(m)) return { intent: 'only-important', enabled: false };
+    return { intent: 'only-important', enabled: true };
+  }
+  if (/(全部|すべて|全て)(表示|見せて|出して).*(戻して|ほしい|ください)?$/.test(m) && /(戻|全部表示|すべて表示)/.test(m)) {
+    return { intent: 'only-important', enabled: false };
+  }
   // 朝の締切まとめ（任意）のオン/オフ・時刻
   if (/(朝の締切|締切まとめ|朝まとめ|朝のまとめ)/.test(m)) {
     const tm = /(\d{1,2})\s*時(?:\s*(\d{1,2})\s*分)?/.exec(m);
@@ -248,6 +259,13 @@ export function conciergeReply(message, { items = [], profiles = [], activeProfi
       : p.enabled ? '学習を再開する' : '学習を止める（記録は残る）';
     return { reply: `${desc}提案です。よければ「適用する」を押してください（あとで「さっきの取り消して」で戻せます）。`,
       proposal: { type: p.intent, keywords: p.keywords, enabled: p.enabled, description: desc } };
+  }
+  if (p.intent === 'only-important') {
+    if (!p.enabled) return { reply: '「最重要のみ表示」を解除して、全部表示に戻す提案です。よければ「適用する」を押してください。',
+      proposal: { type: 'only-important', enabled: false, description: '最重要のみ表示を解除して全部表示に戻す' } };
+    const hide = items.filter(i => !i.hidden && i.level !== 'high').length;
+    return { reply: `最重要（重要判定）の連絡だけ表示し、それ以外は新着・通知から外す提案です。今の連絡では ${hide} 件が外れます。消えるわけではなく、「全部表示に戻して」か「取り消し」で戻せます。よければ「適用する」を押してください。`,
+      proposal: { type: 'only-important', enabled: true, description: '最重要の連絡だけ表示する' } };
   }
   if (p.intent === 'morning-digest') {
     const desc = p.enabled ? `朝の締切まとめをオンにする${p.time ? `（${p.time}）` : ''}` : '朝の締切まとめをオフにする';
@@ -369,7 +387,7 @@ export function conciergeReply(message, { items = [], profiles = [], activeProfi
     return { reply: `${blocks.length}件まとめて提案します: ${desc}。${countText}${warn}${hint}よければ「適用する」を押してください。`,
       proposal: { type: 'add-blocks', blocks, description: desc } };
   }
-  const help = '例えばこんなことができます。\n・質問:「今日の要点」「今週の締切は？」「面談の連絡ある？」「なぜこれが重要？」「なぜ○○が出ない？」\n・フィルター:「同好会は拾って、雑談は隠して」「宣伝っぽいのは下げて」「DMは必ず見せて」「全体メンションは弱めて」「○○は隠さないで」「さっきの取り消して」\n・整理:「未読を全部既読にして」「期限切れだけ整理して」\n・学習:「○○の学習を消して」「学習どうなってる？」\n・朝の締切まとめ（任意）:「朝の締切まとめを7時にオンにして」\nできないこと: 送信・返信・投稿・リアクション・削除・申し込み・ログイン操作（読み取り専用です）。\n変更は提案だけして、適用は確認後です。外部には何も送りません。';
+  const help = '例えばこんなことができます。\n・質問:「今日の要点」「今週の締切は？」「面談の連絡ある？」「なぜこれが重要？」「なぜ○○が出ない？」\n・フィルター:「同好会は拾って、雑談は隠して」「宣伝っぽいのは下げて」「DMは必ず見せて」「全体メンションは弱めて」「○○は隠さないで」「さっきの取り消して」\n・整理:「未読を全部既読にして」「期限切れだけ整理して」\n・学習:「○○の学習を消して」「学習どうなってる？」\n・朝の締切まとめ（任意）:「朝の締切まとめを7時にオンにして」\nできないこと: 送信・返信・投稿・リアクション・削除・申し込み・ログイン操作（読み取り専用です）。\n変更は提案だけして、適用は確認後です。Gemini APIキーを設定すると、伏せ字にした指示文だけを外部AIに送って賢く翻訳します（連絡本文は送りません）。';
   return none(p.unknown ? 'すみません、どうしたいのか分かりませんでした。\n' + help : help, p.unknown ? { choices: ['今日の要点', '何ができる？'] } : {});
 }
 
@@ -474,11 +492,12 @@ export async function applyProposal(store, proposal, { loadProfiles }) {
     if (type === 'reset-learning') return { ok: true, message: `学習の記録を全部消しました（${n} 件）` + (n ? undoHint : '') };
     return { ok: true, message: n ? `学習を ${n} 件消しました: ${proposal.description ?? ''}${undoHint}` : 'その学習の記録はありませんでした' };
   }
-  if (type === 'set-learning' || type === 'morning-digest') {
+  if (type === 'set-learning' || type === 'morning-digest' || type === 'only-important') {
     const settings = (await store.get('settings')) ?? {};
     const key = type === 'set-learning' ? 'learning' : 'extras';
     await pushUndo(store, { type: 'settings', prev: { [key]: structuredClone(settings[key] ?? {}) }, description: proposal.description });
     if (type === 'set-learning') settings.learning = { ...(settings.learning ?? {}), enabled: proposal.enabled === true };
+    else if (type === 'only-important') settings.extras = { ...(settings.extras ?? {}), only_important: proposal.enabled === true };
     else settings.extras = { ...(settings.extras ?? {}),
       morning_digest: { ...(settings.extras?.morning_digest ?? {}), enabled: proposal.enabled === true,
         ...(proposal.time ? { time: proposal.time } : {}) } };
@@ -486,4 +505,84 @@ export async function applyProposal(store, proposal, { loadProfiles }) {
     return { ok: true, message: '適用しました: ' + (proposal.description ?? '') + undoHint };
   }
   throw new Error('適用できない提案です');
+}
+
+/** 外部AIの検証済み plan → 提案。適用は従来どおり確認後（applyProposal）だけ。 */
+export function conciergeReplyFromPlan(plan, ctx = {}) {
+  const { items = [], profiles = [], activeProfile = null } = ctx;
+  const none = (reply, extra = {}) => ({ reply, proposal: null, ...extra });
+  switch (plan?.action) {
+    case 'undo': return conciergeReply('取り消し', ctx);
+    case 'profile': return conciergeReply({ standard: '標準に戻して', focus: '集中モードにして', relaxed: 'ゆるくして' }[plan.profile_id] ?? '何ができる？', ctx);
+    case 'read_all': return conciergeReply('未読を全部既読にして', ctx);
+    case 'read_expired': return conciergeReply('期限切れだけ整理して', ctx);
+    case 'only_important': return conciergeReply(plan.enabled ? '最重要のみ拾って' : '全部表示に戻して', ctx);
+    case 'morning_digest': return conciergeReply(plan.enabled ? `朝の締切まとめを${plan.time ? plan.time.replace(':', '時') + '分' : ''}にオンにして` : '朝の締切まとめをオフにして', ctx);
+    case 'learning': return conciergeReply(plan.mode === 'reset' ? '学習をリセットして'
+      : plan.mode === 'forget' ? `${(plan.keywords ?? []).join('と')}の学習を消して`
+      : plan.mode === 'on' ? '学習を再開して' : plan.mode === 'off' ? '学習を止めて' : '学習どうなってる？', ctx);
+    case 'cannot': return none(plan.reply || 'ごめんなさい、それはできません。MagnetHub は読み取り専用で、送信・返信・投稿・削除・申し込み・ログイン操作はしません。表示の絞り込みと整理ならできます。',
+      { choices: ['今日の要点', '何ができる？'] });
+    case 'clarify': return none(plan.question || 'どうしたいのか、もう少し具体的に教えてください。',
+      plan.choices?.length ? { choices: plan.choices } : {});
+    case 'help': return conciergeReply('何ができる？', ctx);
+    case 'remove_blocks': {
+      const prof = profiles.find(x => x.id === activeProfile) ?? profiles[0];
+      const kws = (plan.keywords ?? []).map(norm), chs = (plan.channels ?? []).map(norm);
+      const hits = (prof?.blocks ?? []).filter(b => b.enabled
+        && (kws.some(k => norm(b.name).includes(k) || b.match.keywords.some(x => norm(x).includes(k) || k.includes(norm(x))) || b.match.channels.some(c => norm(c).includes(k)))
+          || chs.some(c => b.match.channels.some(x => norm(x).includes(c)))));
+      if (!hits.length) return none(`「${[...(plan.keywords ?? []), ...(plan.channels ?? []).map(c => '#' + c)].join('・')}」に当たるフィルターは見つかりませんでした。`);
+      const desc = `${hits.map(b => `「${b.name}」`).join('・')}を外す`;
+      return { reply: `${desc}提案です。よければ「適用する」を押してください。`,
+        proposal: { type: 'remove-blocks', block_ids: hits.map(b => b.id), description: desc } };
+    }
+    case 'add_blocks': {
+      const blocks = plan.blocks.map(b => {
+        const t = expandBlockTerms(b.keywords);
+        const label = [...b.keywords, ...b.channels.map(c => '#' + c), ...b.senders].join('・')
+          || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : '自分宛て');
+        return { id: newId(), name: ('コンシェルジュ: ' + label + (b.op === 'mute' ? '（隠す）' : b.op === 'suppress' ? '（下げる）' : '')).slice(0, 40), enabled: true,
+          match: { mode: 'any', keywords: t.keywords, exclude_keywords: b.exclude_keywords ?? [],
+            channels: [...b.channels, ...t.channels], senders: b.senders ?? [], kinds: [], mention: b.mention ?? '', dm: b.dm ?? null,
+            channel_scope: '', time: null, weekdays: [], sources: b.sources ?? [] },
+          action: { op: b.op, value: b.op === 'boost' || b.op === 'suppress' ? 30 : 0 } };
+      });
+      const desc = plan.blocks.map(b => `「${[...b.keywords, ...b.channels.map(c => '#' + c), ...b.senders].join('・') || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : '自分宛て')}」を${OP_TEXT[b.op] ?? '上げる'}`
+        + (b.exclude_keywords?.length ? `（${b.exclude_keywords.join('・')}は除く）` : '')).join('、');
+      const counts = blocks.map(b => affectedCount(b, items.filter(i => !i.hidden || b.action.op !== 'mute')));
+      const head = plan.reply ? plan.reply + '\n' : '';
+      return { reply: `${head}${desc}フィルターを提案します。今の連絡のうち ${counts.join('件・')}件に効きます。「取り消し」で戻せます。よければ「適用する」を押してください。`,
+        proposal: blocks.length === 1
+          ? { type: 'add-block', block: blocks[0], description: desc }
+          : { type: 'add-blocks', blocks, description: desc } };
+    }
+    default: return conciergeReply('', ctx);
+  }
+}
+
+const LOCAL_DATA_INTENTS = new Set(['summary', 'search', 'deadlines', 'why', 'greeting', 'help']);
+/**
+ * コンシェルジュ入口。連絡の中身が要る質問は端末内で答える（本文を外に出さないため）。
+ * フィルター指示は、APIキー設定時だけ伏せ字の指示文を外部AIに翻訳させ、失敗したら端末内処理に落とす。
+ */
+export async function conciergeChat(message, ctx = {}, ai = {}) {
+  const local = () => conciergeReply(message, ctx);
+  const intent = parseConcierge(message).intent;
+  if (!ai.apiKey) {
+    const r = local();
+    if (intent === 'help' && parseConcierge(message).unknown) {
+      r.reply += '\n（コンシェルジュ画面で自分のGemini APIキーを設定すると、指示文だけを外部AIに送って、もっと自然な言い方も理解できるようになります。連絡本文は送りません）';
+    }
+    return r;
+  }
+  if (LOCAL_DATA_INTENTS.has(intent)) return local();
+  try {
+    const plan = await askConciergeAi({ message, apiKey: ai.apiKey, model: ai.model, known: ai.known ?? [], fetchFn: ai.fetchFn });
+    return conciergeReplyFromPlan(plan, ctx);
+  } catch {
+    const r = local();
+    r.reply += '\n（外部AIに接続できなかったため、端末内処理で答えています）';
+    return r;
+  }
 }
