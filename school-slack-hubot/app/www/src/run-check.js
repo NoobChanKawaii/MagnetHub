@@ -98,7 +98,7 @@ export function createRunCheck({ store, fetchers = {}, opt = {} }) {
  * 読み取り専用で抽出した生データだけを返す。パスワード・Cookie はJS側に来ない。Tauri でなければ null。
  */
 /** 収集失敗の理由コード（画面表示用）。これ以外は 'unknown'。 */
-export const COLLECT_ERROR_CODES = ['timeout', 'no-script', 'window', 'host', 'extract', 'ipc', 'unknown'];
+export const COLLECT_ERROR_CODES = ['timeout', 'no-script', 'window', 'host', 'extract', 'ipc', 'nlobby-empty', 'unknown'];
 /** 詳細コードは固定語・HTTP状態・Slackエラーコード程度だけ通す（個人情報を画面・保存に混ぜない） */
 export function safeDetail(d) {
   return typeof d === 'string' && /^[a-z0-9_.:-]{1,40}$/i.test(d) ? d : undefined;

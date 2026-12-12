@@ -365,10 +365,10 @@ test('www（アプリ同梱）に同期済み・CSP の connect-src に *.worker
   if (has('../../site/server.py')) assert.match(read('../../site/server.py'), /connect-src 'self' https:\/\/\*\.workers\.dev/);
 });
 
-test('版: v36 一式', () => {
-  assert.equal(APP_VERSION, '36');
-  assert.equal(JSON.parse(read('../src-tauri/tauri.conf.json')).version, '36.0.0');
-  for (const p of ['../../version.txt', '../../publish/version.txt', '../../publish/school-slack-hubot/version.txt']) if (has(p)) assert.equal(read(p).trim(), '36', p);
+test('版: v36 以降の一式（版の一致は最新の fix で確認）', () => {
+  assert.ok(Number(APP_VERSION) >= 36);
+  assert.equal(JSON.parse(read('../src-tauri/tauri.conf.json')).version, APP_VERSION + '.0.0');
+  for (const p of ['../../version.txt', '../../publish/version.txt', '../../publish/school-slack-hubot/version.txt']) if (has(p)) assert.equal(read(p).trim(), APP_VERSION, p);
   assert.match(JSON.parse(read('../package.json')).scripts.test, /tests\/fix-v36\.test\.mjs/);
 });
 

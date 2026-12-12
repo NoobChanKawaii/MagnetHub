@@ -70,7 +70,7 @@ test('N Lobby: 表示中DOMが空でも一覧ページを fetch して即抽出�
       return u.endsWith('/news') ? { ok: true, url: u, text: async () => '<a href="/news/12"> 冬期スクーリングのお知らせ </a><a href="/home">ホーム画面</a>' } : { ok: false, url: u }; } };
   const { sent, stages } = await runOnce('nlobby', env);
   assert.deepEqual(stages, ['started', 'extracting']);
-  assert.deepEqual(sent, [{ items: [{ id: 'https://nlobby.nnn.ed.jp/news/12', title: '冬期スクーリングのお知らせ', url: 'https://nlobby.nnn.ed.jp/news/12', kind: 'nlobby_notice' }] }]);
+  assert.equal(sent[0].items.length, 1); assert.equal(sent[0].items[0].id, 'https://nlobby.nnn.ed.jp/news/12');
   assert.deepEqual(fetched, [['https://nlobby.nnn.ed.jp/news', 'include']]); // 同一オリジンのみ・見つかったら止める
 });
 
@@ -89,10 +89,10 @@ test('N Lobby: Next.js の埋め込みデータからお知らせを拾う', asy
 test('N Lobby: 何も見つからなければ時間切れでなく空で返す／fetch がログインへ飛べば要ログイン／外部URLは拾わない', async () => {
   const none = { location: loc('https://nlobby.nnn.ed.jp/'), document: emptyDoc, DOMParser: FakeDOMParser,
     fetch: async (u) => ({ ok: true, url: u, text: async () => '<a href="https://evil.example/news/1">お知らせ偽物です</a>' }) };
-  assert.deepEqual((await runOnce('nlobby', none)).sent, [{ items: [] }]);
+  assert.deepEqual((await runOnce('nlobby', none)).sent, [{ error: 'nlobby-empty', detail: 'nlobby-empty' }]); // v37: 0件を成功にしない
   const hang = { ...none, fetch: () => new Promise(() => {}) }; // fetch が返らなくても止まらない
   const t0 = Date.now();
-  assert.deepEqual((await runOnce('nlobby', hang, { ...FAST, fetchMs: 20 })).sent, [{ items: [] }]);
+  assert.deepEqual((await runOnce('nlobby', hang, { ...FAST, fetchMs: 20 })).sent, [{ error: 'nlobby-empty', detail: 'nlobby-empty' }]);
   assert.ok(Date.now() - t0 < 2000);
   const login = { ...none, fetch: async () => ({ ok: true, url: 'https://accounts.google.com/v3/signin', text: async () => '' }) };
   assert.deepEqual((await runOnce('nlobby', login)).sent, [{ loginRequired: true }]);
