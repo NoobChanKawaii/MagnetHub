@@ -44,10 +44,13 @@ test('ACL: 全自前コマンドを build.rs で定義し、main は自前画面
   assert.match(build, /tauri_build::AppManifest::new\(\)/);
   const main = JSON.parse(read('../src-tauri/capabilities/default.json'));
   const col = JSON.parse(read('../src-tauri/capabilities/collector.json'));
+  const loginCap = JSON.parse(read('../src-tauri/capabilities/login.json'));
   const perm = (c) => 'allow-' + c.replace(/_/g, '-');
   // 全コマンドがどこかで許可されている（許可漏れ＝Tauri が拒否して「収集できていません」になる）
-  for (const c of handler) assert.ok(main.permissions.includes(perm(c)) || col.permissions.includes(perm(c)), c);
+  for (const c of handler) assert.ok(main.permissions.includes(perm(c)) || col.permissions.includes(perm(c)) || loginCap.permissions.includes(perm(c)), c);
   assert.deepEqual(col.permissions, ['allow-collect-result', 'allow-collect-progress']);
+  assert.deepEqual(loginCap.permissions, ['allow-login-probe']);
+  assert.deepEqual(loginCap.windows, ['mh-login']);
   assert.ok(!main.permissions.includes('allow-collect-result'));
   assert.ok(!col.permissions.some((p) => /vault|open|collect-source/.test(p)));
   assert.equal(main.remote, undefined);

@@ -12,7 +12,7 @@
   "private": true,
   "scripts": {
     "sync-www": "node tools/sync-www.mjs",
-    "test": "node --test tests/app.test.mjs tests/core.test.mjs tests/pipeline.test.mjs tests/timer.test.mjs tests/updater.test.mjs tests/review.test.mjs tests/boot.test.mjs tests/pc-vault.test.mjs tests/run-check.test.mjs tests/session.test.mjs tests/pc-host.test.mjs tests/local-ai.test.mjs tests/fix-v5.test.mjs tests/fix-v10.test.mjs tests/fix-v12.test.mjs tests/fix-v13.test.mjs tests/fix-v14.test.mjs tests/fix-v15.test.mjs tests/fix-v17.test.mjs tests/fix-v18.test.mjs tests/fix-v20.test.mjs tests/concierge.test.mjs tests/fix-v24.test.mjs tests/fix-v28.test.mjs tests/fix-v29.test.mjs tests/fix-v30.test.mjs tests/fix-v31.test.mjs tests/fix-v32.test.mjs tests/fix-v33.test.mjs tests/fix-v34.test.mjs tests/fix-v35.test.mjs tests/fix-v36.test.mjs tests/fix-v37.test.mjs",
+    "test": "node --test tests/app.test.mjs tests/core.test.mjs tests/pipeline.test.mjs tests/timer.test.mjs tests/updater.test.mjs tests/review.test.mjs tests/boot.test.mjs tests/pc-vault.test.mjs tests/run-check.test.mjs tests/session.test.mjs tests/pc-host.test.mjs tests/local-ai.test.mjs tests/fix-v5.test.mjs tests/fix-v10.test.mjs tests/fix-v12.test.mjs tests/fix-v13.test.mjs tests/fix-v14.test.mjs tests/fix-v15.test.mjs tests/fix-v17.test.mjs tests/fix-v18.test.mjs tests/fix-v20.test.mjs tests/concierge.test.mjs tests/fix-v24.test.mjs tests/fix-v28.test.mjs tests/fix-v29.test.mjs tests/fix-v30.test.mjs tests/fix-v31.test.mjs tests/fix-v32.test.mjs tests/fix-v33.test.mjs tests/fix-v34.test.mjs tests/fix-v35.test.mjs tests/fix-v36.test.mjs tests/fix-v37.test.mjs tests/fix-v38.test.mjs",
     "tauri": "tauri"
   },
   "type": "module",

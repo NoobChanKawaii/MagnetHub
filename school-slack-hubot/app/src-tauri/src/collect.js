@@ -291,6 +291,40 @@
     try { t = String((doc.body && doc.body.textContent) || doc.title || ''); } catch (e) { t = ''; }
     return /N Lobby ログイン|高校メールアドレスのみ利用できます|保護者メールアドレスのみ利用できます/.test(t);
   }
+  /** N Lobbyログイン画面のGoogleログインボタン（同じ学校アカウントのSSO入口）を探す。
+   *  パスワード入力はしない。ボタン押下だけ（アカウント選択・パスワードは公式画面で本人）。 */
+  function googleLoginButton(doc) {
+    var els = [];
+    try { els = Array.prototype.slice.call(doc.querySelectorAll('a, button, [role="button"]') || []); } catch (e) { els = []; }
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      var href = '';
+      try { href = String(el.getAttribute && el.getAttribute('href') || el.href || ''); } catch (e) { href = ''; }
+      if (/accounts\.google\.com/.test(href)) return el;
+      if (/google/i.test(text) && /ログイン|サインイン|続行|login|sign in|continue/i.test(text)) return el;
+    }
+    return null;
+  }
+  /** ログイン画面ならGoogle SSOを1回だけ試す。戻り値: 'redirect'（遷移待ち）|'in'（入れた）|null（試せない/失敗） */
+  async function tryNlobbySso(env, opt) {
+    var btn = googleLoginButton(env.document);
+    if (!btn || typeof btn.click !== 'function') return null;
+    try {
+      var last = Number(env.sessionStorage && env.sessionStorage.getItem('mh_nlobby_sso_at') || 0);
+      if (last && Date.now() - last < 60000) return null; // 戻ってきた直後の再押下ループ防止
+      if (env.sessionStorage) env.sessionStorage.setItem('mh_nlobby_sso_at', String(Date.now()));
+    } catch (e) { /* ガードなしでも1回だけ押す */ }
+    var href0 = env.location.href;
+    try { btn.click(); } catch (e) { return null; }
+    var waitMs = opt && opt.ssoWaitMs != null ? opt.ssoWaitMs : 10000, t0 = Date.now();
+    while (Date.now() - t0 < waitMs) {
+      await sleep(500);
+      if (env.location.href !== href0) return 'redirect'; // Google/SSO中継へ遷移。戻った先で再実行される
+      if (!isLoginText(env.document)) return 'in'; // SPAのままログイン完了
+    }
+    return env.location.href !== href0 ? 'redirect' : null;
+  }
   /** 文書（表示中 DOM か fetch した HTML）からお知らせを抽出: リンク + Next.js の埋め込みデータ */
   function nlobbyExtract(doc, origin) {
     var out = [];
@@ -389,7 +423,12 @@
     opt = opt || {};
     var doc = env.document;
     var origin = env.location && env.location.hostname ? 'https://' + env.location.hostname : 'https://nlobby.nnn.ed.jp';
-    if (isLoginText(doc)) return { loginRequired: true };
+    if (isLoginText(doc)) {
+      // 同じ学校アカウントのGoogleセッションがあれば、そのままSSOで入って収集する
+      var sso = await tryNlobbySso(env, opt);
+      if (sso === 'redirect') return { ssoRedirect: true };
+      if (sso !== 'in') return { loginRequired: true };
+    }
     var items = nlobbyExtract(doc, origin);
     var seen = {};
     items.forEach(function (it) { seen[it.id] = 1; });
@@ -468,6 +507,11 @@
     try {
       var loc = env.location, host = loc.hostname;
       progress('started');
+      if (SOURCE === 'nlobby' && host === 'accounts.google.com') {
+        // N LobbyのSSO途中（アカウント選択が必要ならRust側が猶予後に要ログインで確定する）
+        progress('waiting');
+        return;
+      }
       if (isLoginPage(loc)) {
         // SSO の途中経路かもしれないので少し待ち、ここに留まっていればログインが必要（Rust 側も URL で判定）
         progress('waiting');
@@ -498,7 +542,9 @@
         }
         where = 'nlobby';
         progress('extracting');
-        return finish(await nlobby(env, opt));
+        var nl = await nlobby(env, opt);
+        if (nl && nl.ssoRedirect) return; // SSO遷移先で再実行される。ここでは確定しない
+        return finish(nl);
       }
       finish({ error: 'host' }); // 想定外のページ（IPC が許可されない場合は Rust 側が URL で判定）
     } catch (e) {
@@ -506,7 +552,7 @@
     }
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, parseGmailAtom: parseGmailAtom, htmlShim: htmlShim, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, isLoginText: isLoginText, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, parseGmailAtom: parseGmailAtom, htmlShim: htmlShim, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, isLoginText: isLoginText, googleLoginButton: googleLoginButton, tryNlobbySso: tryNlobbySso, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
   if (window.top !== window) return;
   // Rust 側が毎秒 eval で呼ぶ（非表示窓でタイマーが止まっても待ちを進める）。待ち解除以外の作用なし
   try { Object.defineProperty(window, '__mhTick', { value: tick, configurable: false, writable: false }); } catch (e) { /* 無視 */ }

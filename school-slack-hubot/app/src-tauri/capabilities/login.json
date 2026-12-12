@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "login",
+  "description": "ログイン窓（N Lobby公式サイト＝リモートURL）。ログイン完了の合図（固定語）だけを許可（Rust側でも窓ラベルとホストを検査）。他の権限なし。",
+  "windows": ["mh-login"],
+  "remote": { "urls": ["https://nlobby.nnn.ed.jp/*"] },
+  "permissions": ["allow-login-probe"]
+}

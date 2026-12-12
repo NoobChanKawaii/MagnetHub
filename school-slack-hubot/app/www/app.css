@@ -2646,18 +2646,6 @@ html.paused .bg-video { transition: none !important; }
 #s-bg .bg-now { display: flex; flex-wrap: wrap; gap: .4em 1em; align-items: center; }
 .row .why { margin-top: 2px; font-size: 11px; }
 
-/* ---------- ミニゲーム（v36 ベータ） ---------- */
-.game-wrap { display: grid; gap: 16px; }
-.game-hud { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; font-size: 13px; color: var(--text-2, var(--text)); margin-bottom: 8px; }
-.game-hud b { font-variant-numeric: tabular-nums; color: var(--text); }
-.game-canvas { display: block; width: 100%; max-width: min(400px, calc((100vh - 260px) * 1000 / 1400)); min-width: 220px; aspect-ratio: 1000 / 1400; margin: 0 auto; border-radius: 12px; border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; }
-.game-btns { justify-content: center; margin-top: 10px; }
-.game-result { margin-top: 10px; text-align: center; }
-.game-sub { font-size: 13px; margin: 16px 0 6px; }
-.game-hist { margin: 0; padding-left: 18px; font-size: 13px; }
-.game-self td { background: var(--accent-soft); }
-.game-code { width: 100%; font-family: ui-monospace, monospace; font-size: 11px; }
-#g-import { font-family: ui-monospace, monospace; font-size: 12px; }
 
 /* v36-bg: 暗転切替の黒膜（映像の上・霧/ティントの下）＋ゆっくりズーム。暗転中は映像のフェードを止める */
 .bg-dim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.6s ease; }

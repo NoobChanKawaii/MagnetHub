@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // site/static/ をアプリ用 www/ に同期し、絶対パスを相対パス化する（デザイン資産はそのまま）。
-import { cpSync, existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, '../../site/static'), dst = join(here, '../www');
 if (existsSync(src)) {
   cpSync(src, dst, { recursive: true });
+  // 削除した画面・カタログ（ミニゲーム・長尺背景等）が www に残って復活しないよう、元に無いファイルは消す
+  const keep = new Set(readdirSync(src));
+  for (const f of readdirSync(dst)) if (!keep.has(f) && f !== 'src') rmSync(join(dst, f), { recursive: true, force: true });
 } else if (!existsSync(join(dst, 'index.html'))) {
   throw new Error('site/static も既存の www/index.html もありません');
 } else {

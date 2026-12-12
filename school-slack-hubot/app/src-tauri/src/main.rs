@@ -8,8 +8,7 @@
 use std::io::Write;
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::oneshot;
@@ -155,6 +154,52 @@ const LOGIN_URLS: [&str; 3] = [
     "https://nlobby.nnn.ed.jp/",
 ];
 
+/// ログイン窓の進行状態（login_probe コマンドと共有する）。
+#[derive(Default)]
+struct LoginState(Mutex<LoginProg>);
+#[derive(Default, Clone, Copy)]
+struct LoginProg { step: usize, chain: bool }
+
+/// ログイン窓に注入する小さなスクリプト（N Lobbyだけに作用）。
+/// - ログイン画面なら Google ログインボタンを1回押す（同じ学校アカウントのSSO。パスワードは触らない）。
+/// - ログイン画面の文言が消え、ホームらしい文言が見えたら login_probe で完了を伝える（本文は送らない）。
+const LOGIN_JS: &str = r#"
+(function () {
+  if (location.hostname !== 'nlobby.nnn.ed.jp') return;
+  var LOGIN_RE = /N Lobby ログイン|高校メールアドレスのみ利用できます|保護者メールアドレスのみ利用できます/;
+  var HOME_RE = /お知らせ|ログアウト|マイページ|時間割|スクーリング/;
+  function text() { return String((document.body && document.body.textContent) || ''); }
+  function clickGoogle() {
+    try {
+      var last = Number(sessionStorage.getItem('mh_nlobby_sso_at') || 0);
+      if (last && Date.now() - last < 30000) return;
+    } catch (e) {}
+    var els = document.querySelectorAll('a, button, [role="button"]');
+    for (var i = 0; i < els.length; i++) {
+      var t = String(els[i].textContent || '').replace(/\s+/g, ' ').trim();
+      var href = String(els[i].getAttribute && els[i].getAttribute('href') || els[i].href || '');
+      if (/accounts\.google\.com/.test(href) || (/google/i.test(t) && /ログイン|サインイン|続行|login|sign in|continue/i.test(t))) {
+        try { sessionStorage.setItem('mh_nlobby_sso_at', String(Date.now())); } catch (e) {}
+        els[i].click();
+        return;
+      }
+    }
+  }
+  var sent = false;
+  function probe() {
+    var t = text();
+    if (LOGIN_RE.test(t)) { clickGoogle(); return; }
+    if (!sent && document.readyState === 'complete' && t.length > 50 && HOME_RE.test(t)) {
+      sent = true;
+      try { window.__TAURI_INTERNALS__.invoke('login_probe', { stateName: 'logged-in' }); } catch (e) {}
+    }
+  }
+  setInterval(probe, 800);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', probe);
+  else probe();
+})();
+"#;
+
 fn is_login_page(u: &tauri::Url) -> bool {
     let p = u.path().to_ascii_lowercase();
     u.host_str() == Some("accounts.google.com") || p.contains("signin") || p.contains("sign_in") || p.contains("login")
@@ -165,43 +210,51 @@ fn login_step_done(step: usize, u: &tauri::Url) -> bool {
     match step {
         0 => host == "mail.google.com",
         1 => host == "app.slack.com" && u.path().starts_with("/client"),
-        2 => host == "nlobby.nnn.ed.jp" && !is_login_page(u),
+        // N Lobbyのログイン画面はパスが / のまま出るため、URLだけでは完了と判定できない
+        // （着いた瞬間に完了扱いして窓を閉じていたのがログイン切れの真因）。画面テキスト確認（login_probe）で確定する。
+        2 => false,
         _ => false,
     }
 }
 
 /// target=google なら Google → Slack → N Lobby の順に公式ログインを案内し、各完了を main へ通知する。
+/// N Lobby は画面テキスト確認（login_probe）で完了を確定する（URL判定ではログイン画面を完了と誤認する）。
+fn advance_login(app: &tauri::AppHandle, state: &LoginState) {
+    let prog = { let mut g = state.0.lock().unwrap(); let p = *g; g.step = p.step + 1; p };
+    if prog.step >= 3 { return; }
+    let _ = app.emit_to("main", "mh-login-step", serde_json::json!({ "target": LOGIN_NAMES[prog.step], "done": true }));
+    let app2 = app.clone();
+    let next = prog.step + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        if let Some(w) = app2.get_webview_window("mh-login") {
+            if prog.chain && next < 3 { let _ = w.navigate(LOGIN_URLS[next].parse().unwrap()); }
+            else { let _ = w.close(); }
+        }
+    });
+}
+
 #[tauri::command]
-async fn open_login_window(app: tauri::AppHandle, window: WebviewWindow, target: String) -> Result<(), String> {
+async fn open_login_window(app: tauri::AppHandle, window: WebviewWindow, state: State<'_, LoginState>, target: String) -> Result<(), String> {
     main_only(&window)?;
     let start = LOGIN_NAMES.iter().position(|n| *n == target).ok_or("対応していないログイン先です")?;
+    { let mut g = state.0.lock().unwrap(); *g = LoginProg { step: start, chain: start == 0 }; }
     if let Some(w) = app.get_webview_window("mh-login") {
         let _ = w.navigate(LOGIN_URLS[start].parse().unwrap());
         let _ = w.set_focus();
         return Ok(());
     }
-    let chain = start == 0;
-    let step = Arc::new(AtomicUsize::new(start));
-    let (app2, step2) = (app.clone(), step.clone());
+    let app2 = app.clone();
     let w = WebviewWindowBuilder::new(&app, "mh-login", WebviewUrl::External(LOGIN_URLS[start].parse().unwrap()))
         .title("MagnetHub ログイン（公式サイト）")
         .inner_size(520.0, 760.0)
         .user_agent(BROWSER_UA)
+        .initialization_script(LOGIN_JS)
         .on_navigation(move |u| {
-            let s = step2.load(Ordering::SeqCst);
-            if s < 3 && login_step_done(s, u) {
-                step2.store(s + 1, Ordering::SeqCst);
-                let _ = app2.emit_to("main", "mh-login-step", serde_json::json!({ "target": LOGIN_NAMES[s], "done": true }));
-                let app3 = app2.clone();
-                let next = s + 1;
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(1200)).await;
-                    if let Some(w) = app3.get_webview_window("mh-login") {
-                        if chain && next < 3 { let _ = w.navigate(LOGIN_URLS[next].parse().unwrap()); }
-                        else { let _ = w.close(); }
-                    }
-                });
-            }
+            // Google/Slack はURLで完了判定できる。N Lobby は login_probe（画面テキスト）で確定する。
+            let st = app2.state::<LoginState>();
+            let step = st.0.lock().unwrap().step;
+            if step < 2 && login_step_done(step, u) { advance_login(&app2, &st); }
             true
         })
         .build()
@@ -209,10 +262,20 @@ async fn open_login_window(app: tauri::AppHandle, window: WebviewWindow, target:
     let app4 = app.clone();
     w.on_window_event(move |e| {
         if let tauri::WindowEvent::Destroyed = e {
-            let done = step.load(Ordering::SeqCst);
+            let done = app4.state::<LoginState>().0.lock().unwrap().step;
             let _ = app4.emit_to("main", "mh-login-closed", serde_json::json!({ "next": LOGIN_NAMES.get(done).copied() }));
         }
     });
+    Ok(())
+}
+
+/// ログイン窓（N Lobby）からの完了合図。固定語だけ受け付け、窓ラベルとホストを検査する。本文・個人情報は来ない。
+#[tauri::command]
+fn login_probe(app: tauri::AppHandle, webview: tauri::Webview, state: State<'_, LoginState>, state_name: String) -> Result<(), String> {
+    if webview.label() != "mh-login" || state_name != "logged-in" { return Err("許可されていない呼び出しです".into()); }
+    let host = webview.url().ok().and_then(|u| u.host_str().map(|h| h.to_string())).unwrap_or_default();
+    if host != "nlobby.nnn.ed.jp" { return Err("許可されていない呼び出し元です".into()); }
+    if state.0.lock().unwrap().step == 2 { advance_login(&app, &state); }
     Ok(())
 }
 
@@ -250,6 +313,8 @@ fn collect_host_ok(source: &str, host: &str) -> bool {
 /// 収集窓の現在ページ: "ok"（対象サイト／読み込み前） / "login"（ログイン画面） / "host"（想定外ページ）
 fn collect_page_kind(source: &str, u: &tauri::Url) -> &'static str {
     let host = match u.host_str() { Some(h) => h, None => return "ok" }; // about:blank 等
+    // N Lobby収集がGoogle SSOへ遷移した途中。すぐ要ログインにせず、戻ってくる猶予を与える
+    if source == "nlobby" && host == "accounts.google.com" { return "sso"; }
     if is_login_page(u) || host == "slack.com" { return "login"; }
     if collect_host_ok(source, host) { return "ok"; }
     // Gmail 未ログイン時は Google の案内ページ（workspace.google.com 等）へ飛ぶ
@@ -297,8 +362,9 @@ async fn run_collect_window(app: &tauri::AppHandle, state: &State<'_, Pending>, 
         } else {
             match odd {
                 Some((t, k)) if k == kind => {
-                    if t.elapsed() >= Duration::from_secs(COLLECT_ODD_GRACE_SECS) {
-                        break if kind == "login" { serde_json::json!({ "loginRequired": true }) } else { serde_json::json!({ "error": "host" }) };
+                    let grace = if kind == "sso" { 25 } else { COLLECT_ODD_GRACE_SECS };
+                    if t.elapsed() >= Duration::from_secs(grace) {
+                        break if kind == "login" || kind == "sso" { serde_json::json!({ "loginRequired": true }) } else { serde_json::json!({ "error": "host" }) };
                     }
                 }
                 _ => odd = Some((std::time::Instant::now(), kind)),
@@ -348,6 +414,7 @@ fn collect_progress(webview: tauri::Webview, state: State<'_, Pending>, source: 
 fn main() {
     tauri::Builder::default()
         .manage(Pending::default())
+        .manage(LoginState::default())
         .manage(UpdateDl::default())
         .setup(|app| {
             // 旧版の退避・一時ファイルの掃除（前回の更新で消せなかった分）
@@ -363,7 +430,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             vault_kind, vault_load, vault_save, vault_destroy, open_external,
-            open_login_window, collect_source, collect_result, collect_progress,
+            open_login_window, login_probe, collect_source, collect_result, collect_progress,
             apply_app_update, download_update_zip, download_update_file, open_update_settings
         ])
         .run(tauri::generate_context!())

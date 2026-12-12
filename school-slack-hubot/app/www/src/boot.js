@@ -175,10 +175,21 @@ export function startAutoCollect(check, env = globalThis, { platform, intervalMs
   timer?.unref?.();
   const onVisible = () => { if (!env.document?.hidden) void sch.tickIfDue(); };
   env.document?.addEventListener?.('visibilitychange', onVisible);
+  // ログイン完了直後の再収集が「実行中」で飲まれないよう、実行中なら終わった直後に1回だけ回す
+  let queued = null;
+  const runQueued = (why) => {
+    if (!sch.running) return sch.runOnce(why);
+    if (!queued) queued = (async () => {
+      while (sch.running) await new Promise((r) => setTimeout(r, 500));
+      queued = null;
+      return sch.runOnce(why);
+    })();
+    return queued;
+  };
   const ctrl = {
     scheduler: sch,
     first: sch.runOnce(reason),
-    runNow: (why = 'manual') => sch.runOnce(why),
+    runNow: (why = 'manual') => runQueued(why),
     stop() { (env.clearInterval ?? clearInterval)(timer); env.document?.removeEventListener?.('visibilitychange', onVisible); env.__mhAutoCollect = null; },
   };
   env.__mhAutoCollect = ctrl;

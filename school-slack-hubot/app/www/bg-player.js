@@ -119,9 +119,14 @@
     for (const k of Object.keys(KEYS)) storage.setItem(KEYS[k], String(n[k]));
     return n;
   };
+  /* 自然の景色だけに絞る（v38）: slugに人物・動物・建物・乗り物・抽象・文字等が入るものは除外。
+     Commons長尺カタログは題名と中身が一致せず人物・報道・謎の文字が頻繁に混ざったため再生から外した。
+     1シーンは自己クロスフェード＋低速再生で数分続く。 */
+  const BG_BAD_SLUG = /(^|-)(person|people|man|woman|women|men|female|male|girl|boy|child|kid|baby|feet|foot|hand|hands|face|surfer|surfing|swimming|swimmer|skier|skiers|skiing|snowboard|hiking|climbing|walking|running|tourist|tourists|lovers|couple|workers|animal|animals|dog|cat|horse|horses|sheep|cow|cows|elephant|elephants|gorilla|monkey|monkeys|camel|camels|bird|birds|seagull|seabird|swan|swans|fish|shark|turtle|whale|dolphin|dolphins|boat|boats|ship|ships|sailboat|yacht|pier|bridge|building|buildings|house|houses|city|town|village|street|road|car|cars|train|plane|airplane|rocket|satellite|castle|cathedral|church|temple|lighthouse|harbor|port|tent|camp|camper|van|bike|raft|kayak|canoe|canoes|abstract|ink|fabric|silhouette|clock|window|roof|wall|garden|pool|tank|sign|text|logo|fireworks|christmas|halloween|tour|rafting|safari|farm|vineyard|containers|construction|cathedral|notre|dame|london|york|canada|canadian|skyline|countryside|grazing|goat|goats|deer|cabin|texture|concept|loop|spatial|superimposed|matter)(-|$)/;
+  const isNatureSlug = (slug) => typeof slug === "string" && slug.length > 0 && !BG_BAD_SLUG.test(slug);
   /* カテゴリで絞った映像一覧（cats は MH_BG_CATS、videos は MH_BG_VIDEOS） */
   const filterVideos = (videos, cats, cat) => {
-    const list = Array.isArray(videos) ? videos.filter((v) => Array.isArray(v) && Number.isInteger(v[0]) && typeof v[1] === "string") : [];
+    const list = Array.isArray(videos) ? videos.filter((v) => Array.isArray(v) && Number.isInteger(v[0]) && isNatureSlug(v[1])) : [];
     if (!cat || cat === "all") return list;
     const ci = Array.isArray(cats) ? cats.indexOf(cat) : -1;
     if (ci < 0) return list;
@@ -157,7 +162,7 @@
 
   const core = { KEYS, MODES, QUALITIES, INTERVALS, DEFAULTS, CAT_LABELS, FADE_MS, PRELOAD_LEAD_MS, MAX_FAILS, RETRY_MS,
     RATE_MIN, RATE_MAX, MIN_DWELL_MS, DIM_IN_MS, DIM_OUT_MS, LOOP_PREP_MS, LOOP_GUARD_MS, SOURCE_MAX_Q,
-    pickRate, switchDelay, loopDelay, clipEndAction, dimPlan, sourceQuality, qualityNote, videoUrl, pageUrl, titleFromSlug, LONG_KEYS, longQualities, longPickQuality, longUrl, longPageUrl, longTitle, filterLong, pickQuality, downgrade, normalize, loadSettings, saveSettings, filterVideos, makeBag, videoBlockReason };
+    pickRate, switchDelay, loopDelay, clipEndAction, dimPlan, sourceQuality, qualityNote, videoUrl, pageUrl, titleFromSlug, LONG_KEYS, longQualities, longPickQuality, longUrl, longPageUrl, longTitle, filterLong, pickQuality, downgrade, normalize, loadSettings, saveSettings, filterVideos, isNatureSlug, makeBag, videoBlockReason };
   if (typeof module === "object" && module && module.exports) module.exports = core;
   root.MHBgCore = core;
 
@@ -234,9 +239,8 @@
     const release = (v) => { try { v.pause(); } catch (e) { /* noop */ } v.classList.remove("on"); v.removeAttribute("src"); try { v.load(); } catch (e) { /* noop */ } };
     const clearTimers = () => { clearTimeout(switchTimer); clearTimeout(preloadTimer); switchTimer = preloadTimer = 0; };
     const rebuildList = () => {
-      /* 数分続く長尺（Commons）を優先。カテゴリに長尺が無ければ Mixkit 短クリップへ */
-      const longs = filterLong(root.MH_BG_LONG, root.MH_BG_LONG_CATS, settings.cat);
-      list = longs.length ? longs.map((e) => ({ long: e })) : filterVideos(root.MH_BG_VIDEOS, root.MH_BG_CATS, settings.cat).map((e) => ({ mix: e }));
+      /* 自然の景色だけ（Mixkit・slug絞り込み済み）。長尺Commonsは中身が保証できないため使わない */
+      list = filterVideos(root.MH_BG_VIDEOS, root.MH_BG_CATS, settings.cat).map((e) => ({ mix: e }));
       bag = makeBag(list.length);
     };
     const itemQuality = (item, want) => item.long ? longPickQuality(item.long[2], want) : sourceQuality(want);
@@ -428,7 +432,7 @@
     const apply = () => {
       const reason = videoBlockReason({ mode: settings.mode, reducedMotion: env.reducedMotion, saveData: env.saveData,
         offline: navigator.onLine === false, battery: env.battery, backoff: backoffUntil > Date.now(),
-        catalogSize: (Array.isArray(root.MH_BG_LONG) ? root.MH_BG_LONG.length : 0) + (Array.isArray(root.MH_BG_VIDEOS) ? root.MH_BG_VIDEOS.length : 0) });
+        catalogSize: Array.isArray(root.MH_BG_VIDEOS) ? filterVideos(root.MH_BG_VIDEOS, root.MH_BG_CATS, settings.cat).length : 0 });
       if (reason) {
         /* 写真モードでも reduced-motion・省データなら回さない（従来どおり静止） */
         const rotate = settings.mode !== "still" && !env.reducedMotion && !env.saveData;

@@ -93,7 +93,7 @@ test('シャッフルバッグ: 出し切るまで重複なし、補充の境目
 
 test('カテゴリ絞り込み: 該当だけ／不明・0件ならすべて', () => {
   const all = C.filterVideos(CAT.videos, CAT.cats, 'all');
-  assert.equal(all.length, CAT.videos.length);
+  assert.equal(all.length, CAT.videos.filter((v) => C.isNatureSlug(v[1])).length); // v38: 自然の景色だけ
   const ci = CAT.cats.indexOf('underwater');
   const uw = C.filterVideos(CAT.videos, CAT.cats, 'underwater');
   assert.ok(uw.length > 0 && uw.length < all.length);
@@ -449,7 +449,7 @@ test('index.html: bg-videos.js → bg-player.js → app.js の順で読む・no-
 test('CSP: media-src に assets.mixkit.co（アプリ・サイト両方）', () => {
   const conf = JSON.parse(read('../src-tauri/tauri.conf.json'));
   const csp = conf.app.security.csp;
-  assert.match(csp, /media-src 'self' https:\/\/assets\.mixkit\.co https:\/\/upload\.wikimedia\.org;/);
+  assert.match(csp, /media-src 'self' https:\/\/assets\.mixkit\.co;/); // v38: Commons長尺は使わない
   assert.match(csp, /script-src 'self';/, 'script-src は広げない');
   if (has('../../site/server.py')) assert.match(read('../../site/server.py'), /media-src 'self' https:\/\/assets\.mixkit\.co/);
 });
@@ -459,7 +459,7 @@ test('app.js: 設定に「背景」カード（mh_bg_*・出典・注記）、�
   assert.match(app, /\["s-bg", "背景"\]/);
   assert.match(app, /bgCardHtml\(\)/);
   assert.match(app, /wireBgCard\(view\)/);
-  assert.match(app, /映像はMixkit／Wikimedia Commonsから取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。/);
+  assert.match(app, /映像はMixkit（自然の景色だけ）から取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。/);
   assert.match(app, /4K（2160・非常に重い）/);
   assert.match(app, /映像: ' \+ h\(st\.current\.source \|\| \"Mixkit\"\)/);
   assert.match(app, /次の映像へ/);

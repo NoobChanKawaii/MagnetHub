@@ -44,7 +44,7 @@
       '<label class="field"><span>切り替え間隔</span><select id="bg-interval">' + C.INTERVALS.map((m) => opt(m, m + "分", st.interval)).join("") + "</select></label></div>" +
       '<div class="bg-now small" id="bg-now">' + bgStatusHtml(B.status()) + "</div>" +
       '<div class="btn-flex"><button class="btn" id="bg-next" type="button">次の映像へ</button></div>' +
-      '<p class="note small">映像はMixkit／Wikimedia Commonsから取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。4K・1080は1本あたり数十MB以上と重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
+      '<p class="note small">映像はMixkit（自然の景色だけ）から取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。4K・1080は1本あたり数十MB以上と重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
       "</div></section>";
   }
   let bgUnsub = null;
@@ -188,7 +188,7 @@
     location.hash = "#/" + name + qs;
   }
   let lastHash = location.hash;
-  let routeCleanup = null; /* v36: 画面を離れる時の後始末（ミニゲームのループ停止など） */
+  let routeCleanup = null; /* 画面を離れる時の後始末 */
   async function onRoute() {
     if (leaveGuard && !leaveGuard()) {
       history.replaceState(null, "", lastHash || "#/settings");
@@ -1595,12 +1595,6 @@
   // ============================================================
   // セットアップ・使い方（定期チェック基本形。学校アカウント＋フィルターだけで完結）
   // ============================================================
-
-  // ミニゲーム（v36 ベータ）: game-ui.js / game-core.js。記録は端末内、ランキングURL設定時だけ送信
-  routes.game = async () => {
-    if (!window.MHGameUI || !window.MHGameCore) { view.innerHTML = '<div class="card"><div class="empty">ミニゲームを読み込めませんでした</div></div>'; return; }
-    routeCleanup = window.MHGameUI.mount(view, { h, toast });
-  };
 
   // コンシェルジュ: アプリ内だけで完結。提案→確認後適用。外部送信なし。
   const conciergeLog = [];
