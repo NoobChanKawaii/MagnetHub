@@ -39,7 +39,7 @@ jobs:
         run: |
           V="$(tr -d ' \n' < version.txt)"
           if [ -e "release/v${V}/MagnetHub.app.zip" ]; then
-            echo "release/v${V}/MagnetHub.app.zip は既にあります。版を上げてから実行してください（全体配信は sign-manifest.mjs promote、再ビルドしない）"
+            echo "release/v${V}/MagnetHub.app.zip は既にあります。版を上げてから実行してください（全体配信は sign-manifest.mjs promote。再ビルドしない）"
             exit 1
           fi
       - name: Build MagnetHub.app (universal)
