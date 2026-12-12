@@ -5,6 +5,18 @@
      transform のみ）。シーン切替は暗転（黒が約1秒で落ち、切替後約1.6秒で戻る）。先読みは切替の15秒前から、
      暗転は先読み完了後に始める。切替がクリップ終端の直後（20秒以内）に来る時は終端で切り替える。
    - 画質は自動（720上限）／4K（2160・手動のみ。Mixkit に4Kは無いので1080→720へ自動で下げ、表示で明示）／1080（手動のみ）／720／360。失敗時は画質を下げて再試行→次の映像→連続失敗で写真へ。
+   - v40（作り直し）: 素材の多くは24〜30fpsで、0.5〜0.7倍速だと新しい絵が毎秒12〜21枚しかなくカクつく。
+     ①素材fpsを rVFC の mediaTime/presentedFrames（無ければデコード枚数）で実測し、新しい絵が毎秒20枚を
+       下回らない再生速度にする（24fps→0.85倍・30fps→0.7倍。50/60fpsは従来の0.5〜0.7倍）。
+       実測値は端末内（mh_bg_fps）に覚え、50/60fpsと分かった映像を2回に1回優先して流す。
+     ②新しい絵が来た時だけ canvas 2枚の片方へ1回描き、上の canvas の不透明度を合成側（Web Animations）で
+       動かして前後の絵を重ねる＝フレーム補間（ブレンド）。画面は毎リフレッシュ書き換わるが新しい絵は増えない
+       （真の60fpsではない）。表示fps（rAF の実測）と素材fpsは分けて出す。
+     ③表示fpsが続けて落ちたら 描画解像度70%→ガラスのぼかし半減→補間停止（映像を直接表示）→ぼかし停止 の順に
+       自動で軽くし、余裕が戻れば1段ずつ戻す（落ちた回数3回で戻すのをやめる）。描画解像度は画面×dpr と
+       素材の小さい方で、画面と同じ縦横比（歪ませない）。
+     ④ゆっくりズームは映像・補間レイヤー共通の位相（自己ループのクロスフェードでズームがずれない）。
+       自己ループの継ぎ目では補間レイヤーを下げて映像どうしのクロスフェードを見せる。非表示で全停止。
    - 非表示で一時停止、reduced-motion・省データ・低バッテリー・オフラインでは写真。
    - 設定は端末内 localStorage（mh_bg_*）。取得はクッキー不要の CDN からだけで、個人情報は送らない。
    純粋関数は MHBgCore として切り出す（Node のテストから vm で読み込む）。 */
@@ -56,6 +68,101 @@
   /* 実際に取りに行く画質（4K指定でもソース上限まで）。表示用に要求との差も返す */
   const sourceQuality = (want, maxQ = SOURCE_MAX_Q) => Math.min(Number(want) || 720, maxQ);
   const qualityNote = (want, got) => (Number(want) >= 2160 && Number(got) < 2160 ? "4Kなし→" + Number(got) + "p" : "");
+  /* v40（作り直し）: 表示fps（rAF の実測）と素材fps（rVFC の実測）を分けて扱う */
+  const TARGET_FPS = 60, MIN_NEW_FPS = 20, HIGH_FPS = 48, FPS_KEY = "mh_bg_fps", FPS_MEMO_MAX = 1200;
+  const COMMON_FPS = [24, 25, 30, 48, 50, 60]; /* 23.976・29.97・59.94 は通称どおり 24・30・60 と表示（1ms単位の時刻では区別できない） */
+  /* よくあるfpsへ寄せる（4%以内）。それ以外は小数1桁 */
+  const snapFps = (f) => {
+    const x = Number(f);
+    if (!Number.isFinite(x) || x <= 0) return 0;
+    let best = 0, bd = Infinity;
+    for (const c of COMMON_FPS) { const d = Math.abs(c - x) / c; if (d < bd) { bd = d; best = c; } }
+    return bd <= 0.04 ? best : Math.round(x * 10) / 10;
+  };
+  /* rVFC の続く2枚（presentedFrames が1だけ進んだ組）の mediaTime 差＝1枚の長さ。再生速度に依らない素材fps */
+  const frameFps = (prev, next) => {
+    if (!prev || !next) return 0;
+    const df = Number(next.presentedFrames) - Number(prev.presentedFrames), dt = Number(next.mediaTime) - Number(prev.mediaTime);
+    if (df !== 1 || !(dt > 0)) return 0;
+    const f = 1 / dt;
+    return f >= 5 && f <= 240 ? f : 0;
+  };
+  /* 1枚の長さの「中ほど半分」の平均から素材fps（外れ値に強く、1ms単位の時刻（WebM 等）で 41/42ms が
+     交互に来ても 24fps になる。中央値だと 23.976 に寄っていた） */
+  const robustFps = (xs) => {
+    const d = (Array.isArray(xs) ? xs : []).filter((x) => Number.isFinite(x) && x > 0).map((f) => 1 / f).sort((p, q) => p - q);
+    if (!d.length) return 0;
+    const q = Math.floor(d.length / 4), mid = d.slice(q, d.length - q);
+    return 1 / (mid.reduce((a, b) => a + b, 0) / mid.length);
+  };
+  /* 再生速度: 基本は 0.5〜0.7倍（落ち着いた動き）。ただし新しい絵が毎秒 MIN_NEW_FPS 枚を下回る低fps素材は
+     0.05刻みで切り上げて速める（24fps→0.85・25fps→0.8・30fps→0.7）。素材fps不明なら基本のまま */
+  const rateFor = (srcFps, base) => {
+    const b = Number(base) > 0 ? Number(base) : RATE_MIN, f = Number(srcFps);
+    if (!Number.isFinite(f) || f <= 0) return b;
+    const need = Math.ceil((MIN_NEW_FPS / f) * 20 - 1e-9) / 20;
+    return Math.round(Math.min(1, Math.max(b, need)) * 100) / 100;
+  };
+  /* 画面に出る新しい絵の枚数/秒 = 素材fps × 再生速度 */
+  const newFrameFps = (srcFps, rate) => Math.round((Number(srcFps) || 0) * (Number(rate) || 1) * 10) / 10;
+  /* 新しい絵が毎秒55枚未満なら前後を重ねる（それ以上は重ねる意味がない） */
+  const needsBlend = (newFps) => Number(newFps) > 0 && Number(newFps) < 55;
+  /* 前後の絵を重ねる時間（次の絵が来る少し前に重ね終える） */
+  const blendMs = (newFps) => { const f = Number(newFps); return f > 0 ? Math.max(8, Math.round((1000 / f) * 0.92)) : 0; };
+  /* 描画解像度: 画面（CSS px × dpr）と素材のうち小さい方（素材以上に細かくしても意味がない）。
+     縦横比は画面と同じ（cover で切り抜く。以前は高さだけ800で頭打ちにして縦長の窓で歪んでいた） */
+  const canvasSize = (cssW, cssH, dpr, vw, vh, scale = 1) => {
+    const W = Number(cssW) || 0, H = Number(cssH) || 0, V = Number(vw) || 0, VH = Number(vh) || 0;
+    if (W <= 0 || H <= 0 || V <= 0 || VH <= 0) return { w: 0, h: 0 };
+    const k = Math.max(W / V, H / VH); /* 素材1pxが画面の何CSS pxになるか（cover） */
+    const sc = Math.min(1, Math.max(0.25, Number(scale) || 1));
+    const w = Math.max(2, Math.round(Math.min(W * (Number(dpr) || 1), W / k) * sc));
+    return { w, h: Math.max(2, Math.round((w * H) / W)) };
+  };
+  /* 負荷に応じた段階（下ほど軽い）。表示fpsの実測で自動に上下する */
+  const LADDER = [
+    { scale: 1, blend: true, lite: 0 },   /* 補間・描画は原寸 */
+    { scale: 0.7, blend: true, lite: 0 }, /* 補間・描画解像度70% */
+    { scale: 0.7, blend: true, lite: 1 }, /* ＋ガラスのぼかしを弱める */
+    { scale: 1, blend: false, lite: 1 },  /* 補間を止めて映像を直接表示 */
+    { scale: 1, blend: false, lite: 2 },  /* ＋ガラスのぼかしを止め、面の濃さで読みやすさを保つ */
+  ];
+  /* 1秒ごとの表示fpsで段階を決める。50未満が3秒続いたら1段軽く、57以上が20秒続いたら1段戻す。
+     落ちた回数が3回になったら戻すのをやめる（行ったり来たりしない）。画面は60Hz以上とみなす
+     （観測した最大fpsを画面のリフレッシュとみなすと、最初から重いMacでは「遅い画面」と誤認して軽くしなかった） */
+  const LADDER_DOWN_FPS = 50, LADDER_UP_FPS = 57;
+  const ladderStep = (st, fps) => {
+    const s0 = st || {};
+    const s = { level: Number(s0.level) || 0, low: Number(s0.low) || 0, ok: Number(s0.ok) || 0, downs: Number(s0.downs) || 0 };
+    const f = Number(fps);
+    if (!Number.isFinite(f) || f <= 0) return s;
+    const downAt = LADDER_DOWN_FPS, upAt = LADDER_UP_FPS;
+    if (f < downAt) { s.low++; s.ok = 0; } else if (f >= upAt) { s.ok++; s.low = 0; } else { s.low = 0; s.ok = 0; }
+    if (s.low >= 3 && s.level < LADDER.length - 1) { s.level++; s.low = 0; s.ok = 0; s.downs++; }
+    else if (s.ok >= 20 && s.level > 0 && s.downs < 3) { s.level--; s.ok = 0; s.low = 0; }
+    return s;
+  };
+  /* 実測した素材fpsの記録（端末内のみ・映像id→fps） */
+  const loadFpsMemo = (storage) => {
+    try { const o = JSON.parse((storage && storage.getItem(FPS_KEY)) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
+  };
+  const rememberFps = (memo, id, fps) => {
+    const m = Object.assign({}, memo), f = snapFps(fps);
+    if (!Number.isInteger(id) || id <= 0 || !f) return m;
+    m[id] = f;
+    const ks = Object.keys(m);
+    if (ks.length > FPS_MEMO_MAX) for (const k of ks.slice(0, ks.length - FPS_MEMO_MAX)) delete m[k];
+    return m;
+  };
+  /* 次に流す映像: 50/60fpsと実測できた映像があれば2回に1回それを選ぶ（最近流したものは避ける）。無ければ -1 */
+  const pickPreferHigh = (list, memo, recent, turn, rand = Math.random) => {
+    if (Number(turn) % 2 !== 0 || !Array.isArray(list) || !memo) return -1;
+    const recentSet = new Set(Array.isArray(recent) ? recent : []);
+    const cand = [];
+    list.forEach((e, i) => { const id = e && e.mix ? e.mix[0] : null; if (id != null && Number(memo[id]) >= HIGH_FPS && !recentSet.has(id)) cand.push(i); });
+    if (!cand.length) return -1;
+    return cand[Math.min(cand.length - 1, Math.floor(Number(rand()) * cand.length) || 0)];
+  };
 
   const videoUrl = (id, q) => {
     if (!Number.isInteger(id) || id <= 0) throw new Error("bad video id");
@@ -123,7 +230,14 @@
      Commons長尺カタログは題名と中身が一致せず人物・報道・謎の文字が頻繁に混ざったため再生から外した。
      1シーンは自己クロスフェード＋低速再生で数分続く。 */
   const BG_BAD_SLUG = /(^|-)(person|people|man|woman|women|men|female|male|girl|boy|child|kid|baby|feet|foot|hand|hands|face|surfer|surfing|swimming|swimmer|skier|skiers|skiing|snowboard|hiking|climbing|walking|running|tourist|tourists|lovers|couple|workers|animal|animals|dog|cat|horse|horses|sheep|cow|cows|elephant|elephants|gorilla|monkey|monkeys|camel|camels|bird|birds|seagull|seabird|swan|swans|fish|shark|turtle|whale|dolphin|dolphins|boat|boats|ship|ships|sailboat|yacht|pier|bridge|building|buildings|house|houses|city|town|village|street|road|car|cars|train|plane|airplane|rocket|satellite|castle|cathedral|church|temple|lighthouse|harbor|port|tent|camp|camper|van|bike|raft|kayak|canoe|canoes|abstract|ink|fabric|silhouette|clock|window|roof|wall|garden|pool|tank|sign|text|logo|fireworks|christmas|halloween|tour|rafting|safari|farm|vineyard|containers|construction|cathedral|notre|dame|london|york|canada|canadian|skyline|countryside|grazing|goat|goats|deer|cabin|texture|concept|loop|spatial|superimposed|matter)(-|$)/;
-  const isNatureSlug = (slug) => typeof slug === "string" && slug.length > 0 && !BG_BAD_SLUG.test(slug);
+  /* v40: v38の除外語をすり抜けていたもの（複数形・人物と人の動作・動物・人工物/地名の街・宇宙CG・VFX素材）。
+     実カタログの通過分を1件ずつ見て追加（例: photographer-taking-pictures…, seagulls-flying…, stars-in-space…,
+     smoke-slowly-flows…on-a-dark-environment, tunnel-of-lights…, times-square…）。 */
+  const BG_BAD_SLUG2 = /(^|-)(photographer|photograper|explorer|astronaut|baker|glazier|hiker|hikers|diver|divers|surfers|biker|bikers|motorcycle|motorcyclist|paddleboarder|driver|kids|friends|group|young|sisters|meditating|saluting|reading|book|taking|pictures|playing|play|walks|together|spending|drinking|wine|dj|pizza|dough|flour|table|balcony|seagulls|pigeons|cranes|crane|eagle|chameleon|jellyfish|butterfly|herd|sheeps|worm|life|tents|cabins|huts|umbrellas|boardwalk|fountain|watering|pot|tap|pour|motorboat|steering|wheel|dock|unloading|parachutes|interior|room|terrace|departure|digging|ferri|canal|venice|paris|seine|tokyo|shanghai|containerport|metropolis|times|square|shrine|sensoji|mosque|monastery|crucifix|marina|industrial|chimneys|pollution|agricultural|sgricultural|plantations|rice|tea|turbines|roads|roading|tunnel|dam|park|gulhane|observatory|tower|communication|rooftop|camping|campfire|fire|ranch|furnace|glass|tire|speeding|ride|ramps|banner|sailing|tacking|space|nebula|nebulae|galaxy|galaxies|universe|cosmos|planet|mars|earth|ufo|render|3d|rings|hourglass|infinite|gradient|glitter|particles|overlay|screen|ethereal|fantasy|heart|busy)(-|$)/;
+  /* 単色の背景の上の素材（VFX）・ブラックホール。煙は火山以外（煙の素材は黒背景のVFXばかり） */
+  const BG_VFX = /(^|-)((black|dark|blue|white|green)-(blue-)?(background|environment)|black-hole)(-|$)/;
+  const isNatureSlug = (slug) => typeof slug === "string" && slug.length > 0 && !BG_BAD_SLUG.test(slug) && !BG_BAD_SLUG2.test(slug) &&
+    !BG_VFX.test(slug) && !(/(^|-)smoke(-|$)/.test(slug) && !/volcan/.test(slug));
   /* カテゴリで絞った映像一覧（cats は MH_BG_CATS、videos は MH_BG_VIDEOS） */
   const filterVideos = (videos, cats, cat) => {
     const list = Array.isArray(videos) ? videos.filter((v) => Array.isArray(v) && Number.isInteger(v[0]) && isNatureSlug(v[1])) : [];
@@ -162,7 +276,7 @@
 
   const core = { KEYS, MODES, QUALITIES, INTERVALS, DEFAULTS, CAT_LABELS, FADE_MS, PRELOAD_LEAD_MS, MAX_FAILS, RETRY_MS,
     RATE_MIN, RATE_MAX, MIN_DWELL_MS, DIM_IN_MS, DIM_OUT_MS, LOOP_PREP_MS, LOOP_GUARD_MS, SOURCE_MAX_Q,
-    pickRate, switchDelay, loopDelay, clipEndAction, dimPlan, sourceQuality, qualityNote, videoUrl, pageUrl, titleFromSlug, LONG_KEYS, longQualities, longPickQuality, longUrl, longPageUrl, longTitle, filterLong, pickQuality, downgrade, normalize, loadSettings, saveSettings, filterVideos, isNatureSlug, makeBag, videoBlockReason };
+    pickRate, switchDelay, loopDelay, clipEndAction, dimPlan, sourceQuality, qualityNote, TARGET_FPS, MIN_NEW_FPS, HIGH_FPS, FPS_KEY, snapFps, frameFps, robustFps, rateFor, newFrameFps, needsBlend, blendMs, canvasSize, LADDER, ladderStep, loadFpsMemo, rememberFps, pickPreferHigh, videoUrl, pageUrl, titleFromSlug, LONG_KEYS, longQualities, longPickQuality, longUrl, longPageUrl, longTitle, filterLong, pickQuality, downgrade, normalize, loadSettings, saveSettings, filterVideos, isNatureSlug, makeBag, videoBlockReason };
   if (typeof module === "object" && module && module.exports) module.exports = core;
   root.MHBgCore = core;
 
@@ -236,6 +350,154 @@
     try { env.reducedMotion = root.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { /* 古い WebView */ }
     try { env.saveData = !!(navigator.connection && navigator.connection.saveData); } catch (e) { /* 同上 */ }
 
+    /* ---- v40（作り直し）: フレーム補間（ブレンド）・表示fpsの実測・負荷に応じた自動フォールバック ----
+       メインスレッドの仕事は「新しい絵が来た時に canvas へ1回描く」だけ。前後の絵を重ねる動き（上の canvas の
+       不透明度）は Web Animations で合成側が毎リフレッシュ進めるので、メインスレッドが忙しくても重ね合わせは止まらない */
+    const wrap = document.createElement("div");
+    wrap.className = "bg-interp void"; wrap.setAttribute("aria-hidden", "true");
+    const cvBase = document.createElement("canvas"), cvTop = document.createElement("canvas");
+    wrap.insertBefore(cvBase, null); wrap.insertBefore(cvTop, null);
+    vids[0].after(wrap); /* DOM順: video, 補間レイヤー, 暗転膜（暗転は補間の上にかかる） */
+    const ctx2d = (c) => { try { return c.getContext ? c.getContext("2d", { alpha: false }) : null; } catch (e) { return null; } };
+    const bctx = ctx2d(cvBase), tctx = ctx2d(cvTop);
+    const raf = typeof root.requestAnimationFrame === "function" ? root.requestAnimationFrame.bind(root) : null;
+    const caf = typeof root.cancelAnimationFrame === "function" ? root.cancelAnimationFrame.bind(root) : null;
+    const canBlend = !!(bctx && tctx && typeof cvTop.animate === "function" && raf);
+    const frameApi = (v) => (typeof v.requestVideoFrameCallback === "function" ? "rvfc" : typeof v.getVideoPlaybackQuality === "function" ? "poll" : "");
+    let fpsMemo = loadFpsMemo(ls), recentIds = [], turn = 0;
+    const fx = { on: false, rafId: 0, frames: 0, at: 0, fps: 0, lastEmit: 0,
+      ladder: { level: 0, low: 0, ok: 0, downs: 0 }, chain: 0, parity: 0, drawn: 0, anim: null, blending: false,
+      prevMeta: null, samples: [], srcFps: 0, measured: false, startedAt: 0, holdUntil: 0, pollFrames: -1, poll0: null };
+    const lvl = () => LADDER[Math.min(LADDER.length - 1, fx.ladder.level)];
+    const curRate = () => (vCur >= 0 && vids[vCur].playbackRate) || (cur && cur.rate) || RATE_MIN;
+    /* 素材fpsが未計測の間は24fpsとみなす（重ねる側に倒す） */
+    const curNewFps = () => newFrameFps(fx.srcFps || 24, curRate());
+    const wantBlend = () => canBlend && fx.on && lvl().blend && needsBlend(curNewFps());
+    const coverDraw = (ctx, src, sw, sh, dw, dh) => {
+      const scale = Math.max(dw / sw, dh / sh), w = dw / scale, h = dh / scale;
+      ctx.drawImage(src, (sw - w) / 2, (sh - h) / 2, w, h, 0, 0, dw, dh);
+    };
+    /* 負荷軽減のガラス表示（映像を表示中だけ。写真に戻れば外す） */
+    const applyLite = () => {
+      const de = document.documentElement;
+      if (!de || !de.classList) return;
+      const l = state.kind === "video" && fx.on ? lvl().lite : 0;
+      de.classList.toggle("mh-lite", l >= 1); de.classList.toggle("mh-lite2", l >= 2);
+    };
+    /* 中身が無効（サイズ変更・切替直後）: 黒い canvas を見せないよう即座に隠す */
+    const voidInterp = () => {
+      wrap.classList.add("void"); wrap.classList.remove("on");
+      if (fx.anim) { try { fx.anim.cancel(); } catch (e) { /* noop */ } fx.anim = null; }
+      fx.drawn = 0; fx.parity = 0; fx.blending = false;
+    };
+    /* 補間をやめる（中身は有効なまま 0.6秒で下げ、下の映像を見せる） */
+    const fadeOutInterp = () => { wrap.classList.remove("on"); fx.blending = false; fx.drawn = 0; fx.parity = 0; };
+    /* 新しい絵が来た: 奇数枚目は下へ描いて上を消す（上→下）、偶数枚目は上へ描いて上を出す（下→上）。
+       描く先は常に「今は見えていない方」なので、描いた瞬間に絵が飛ばない */
+    const drawFrame = (v) => {
+      if (!wantBlend() || Date.now() < fx.holdUntil) { if (fx.blending || wrap.classList.contains("on")) fadeOutInterp(); return; }
+      const sz = canvasSize(root.innerWidth || 1280, root.innerHeight || 800, root.devicePixelRatio || 1, v.videoWidth, v.videoHeight, lvl().scale);
+      if (!sz.w) return;
+      if (cvBase.width !== sz.w || cvBase.height !== sz.h) { voidInterp(); cvBase.width = cvTop.width = sz.w; cvBase.height = cvTop.height = sz.h; }
+      const toTop = fx.parity === 1;
+      try { coverDraw(toTop ? tctx : bctx, v, v.videoWidth, v.videoHeight, sz.w, sz.h); } catch (e) { voidInterp(); return; }
+      fx.parity = toTop ? 0 : 1; fx.drawn++;
+      if (fx.anim) { try { fx.anim.cancel(); } catch (e) { /* noop */ } fx.anim = null; }
+      if (fx.drawn === 1) { cvTop.style.opacity = "0"; return; } /* 1枚目は下だけ。2枚目から重ね始める */
+      const to = toTop ? 1 : 0;
+      cvTop.style.opacity = String(to);
+      try { fx.anim = cvTop.animate([{ opacity: 1 - to }, { opacity: to }], { duration: blendMs(curNewFps()), easing: "linear" }); } catch (e) { fx.anim = null; }
+      if (!fx.blending) { fx.blending = true; wrap.classList.remove("void"); wrap.classList.add("on"); emit(); }
+    };
+    /* 素材fpsが分かった: 端末内に記録。再生開始直後（暗転が明ける間）なら新しい絵が毎秒20枚以上になる速度へ直す */
+    const noteFps = (f) => {
+      if (!f || fx.measured) return;
+      fx.measured = true; fx.srcFps = f;
+      const id = cur && cur.item && cur.item.mix ? cur.item.mix[0] : 0;
+      if (id) { fpsMemo = rememberFps(fpsMemo, id, f); try { if (ls) ls.setItem(FPS_KEY, JSON.stringify(fpsMemo)); } catch (e) { /* 記録できなくても再生は続ける */ } }
+      if (cur && vCur >= 0 && Date.now() - fx.startedAt < 6000) {
+        const want = rateFor(f, cur.baseRate), v = vids[vCur];
+        if (Math.abs((v.playbackRate || 0) - want) > 0.004) {
+          try { v.defaultPlaybackRate = want; v.playbackRate = want; } catch (e) { /* noop */ }
+          cur.rate = want; armLoop();
+        }
+      }
+      emit();
+    };
+    const onFrame = (v, meta) => {
+      if (meta && !fx.measured) {
+        const f = frameFps(fx.prevMeta, meta);
+        fx.prevMeta = { mediaTime: meta.mediaTime, presentedFrames: meta.presentedFrames };
+        if (f) fx.samples.push(f);
+        if (fx.samples.length >= 8) noteFps(snapFps(robustFps(fx.samples)));
+      }
+      drawFrame(v);
+    };
+    /* rVFC 非対応: デコード済みフレーム数の変化で新しい絵を検出（currentTime は毎リフレッシュ進むので使えない） */
+    const pollFrame = (v) => {
+      if (v.readyState < 2) return;
+      let q = null; try { q = v.getVideoPlaybackQuality(); } catch (e) { return; }
+      const n = q ? q.totalVideoFrames : NaN;
+      if (!Number.isFinite(n) || n === fx.pollFrames) return;
+      fx.pollFrames = n;
+      if (!fx.measured) {
+        if (!fx.poll0) fx.poll0 = { n, t: v.currentTime };
+        else if (v.currentTime - fx.poll0.t >= 1.5) noteFps(snapFps((n - fx.poll0.n) / (v.currentTime - fx.poll0.t)));
+      }
+      drawFrame(v);
+    };
+    /* rVFC の登録。登録し直すたびに番号を進め、古い登録は再登録せずに終わる（以前は非表示→再表示や
+       同じ枠への切替で二重登録になり、同じ絵を2回取り込んで補間が効かなくなっていた） */
+    const armFrames = () => {
+      const slot = vCur; if (slot < 0) return;
+      const v = vids[slot], my = ++fx.chain;
+      fx.prevMeta = null; fx.pollFrames = -1;
+      if (frameApi(v) !== "rvfc") return;
+      const cb = (now, meta) => {
+        if (my !== fx.chain || !fx.on || vCur !== slot) return;
+        onFrame(v, meta);
+        try { v.requestVideoFrameCallback(cb); } catch (e) { /* noop */ }
+      };
+      try { v.requestVideoFrameCallback(cb); } catch (e) { /* noop */ }
+    };
+    /* 表示fpsの実測（1秒ごと）と負荷判定。rVFC 非対応ならここで新しい絵を見る */
+    const tick = (now) => {
+      fx.rafId = 0;
+      if (!fx.on || document.hidden) return;
+      fx.frames++;
+      if (!fx.at) fx.at = now;
+      else if (now - fx.at >= 1000) {
+        const fps = Math.round((fx.frames * 1000) / (now - fx.at));
+        fx.frames = 0; fx.at = now; fx.fps = fps;
+        /* 切替直後・暗転中・ループの継ぎ目は判定に使わない（一時的な落ち込みで軽くしすぎない） */
+        if (Date.now() - fx.startedAt > 4000 && Date.now() >= fx.holdUntil && !dimEl.classList.contains("on")) {
+          const before = fx.ladder.level;
+          fx.ladder = ladderStep(fx.ladder, fps);
+          if (fx.ladder.level !== before) { applyLite(); emit(); }
+        }
+        if (listeners.size && now - fx.lastEmit >= 2000) { fx.lastEmit = now; emit(); }
+      }
+      if (vCur >= 0 && frameApi(vids[vCur]) === "poll") pollFrame(vids[vCur]);
+      if (raf) fx.rafId = raf(tick);
+    };
+    /* 再生開始（fresh=新しい映像）・再表示 */
+    const startFx = (fresh, knownFps) => {
+      if (vCur < 0 || state.kind !== "video" || document.hidden) return;
+      fx.on = true;
+      if (fresh) {
+        fx.samples = []; fx.prevMeta = null; fx.poll0 = null; fx.pollFrames = -1; fx.startedAt = Date.now();
+        fx.srcFps = Number(knownFps) || 0; fx.measured = !!fx.srcFps;
+      }
+      armFrames();
+      applyLite();
+      if (raf && !fx.rafId) { fx.at = 0; fx.frames = 0; fx.rafId = raf(tick); }
+    };
+    const stopFx = () => {
+      fx.on = false; fx.chain++;
+      if (fx.rafId && caf) caf(fx.rafId);
+      fx.rafId = 0; fx.at = 0; fx.frames = 0; fx.fps = 0;
+      voidInterp(); applyLite();
+    };
     const release = (v) => { try { v.pause(); } catch (e) { /* noop */ } v.classList.remove("on"); v.removeAttribute("src"); try { v.load(); } catch (e) { /* noop */ } };
     const clearTimers = () => { clearTimeout(switchTimer); clearTimeout(preloadTimer); switchTimer = preloadTimer = 0; };
     const rebuildList = () => {
@@ -289,7 +551,8 @@
         const ni = bag.next();
         return attempt(list[ni], quality());
       });
-      const first = list[bag.next()];
+      const hi = pickPreferHigh(list, fpsMemo, recentIds, turn++);
+      const first = list[hi >= 0 ? hi : bag.next()];
       const p = attempt(first, quality()).then((r) => { if (myGen === gen) prepared = r; return r; });
       loading = p.finally(() => { if (loading === p2) loading = null; });
       const p2 = loading;
@@ -308,7 +571,9 @@
       if (prepared === r) prepared = null;
       const v = vids[r.slot];
       const old = vCur >= 0 ? vids[vCur] : null;
-      const rate = pickRate();
+      const baseRate = pickRate();
+      const known = r.item.mix ? Number(fpsMemo[r.item.mix[0]]) || 0 : 0;
+      const rate = rateFor(known, baseRate); /* v40: 実測済みの低fps素材は最初から新しい絵が毎秒20枚以上になる速さ */
       try { v.defaultPlaybackRate = rate; v.playbackRate = rate; } catch (e) { /* 非対応なら等速 */ }
       /* 映像→映像は暗転で切替（先読みは済んでいる）。写真→最初の映像は従来どおりフェードイン */
       const dim = old ? dimPlan(env.reducedMotion) : null;
@@ -333,7 +598,8 @@
         }
         dimEl.classList.remove("on"); /* ゆっくり明ける（CSS の DIM_OUT_MS） */
         vCur = r.slot; fails = 0;
-        cur = { item: r.item, q: r.q, rate: v.playbackRate || rate };
+        cur = { item: r.item, q: r.q, rate: v.playbackRate || rate, baseRate };
+        if (r.item.mix) { recentIds.push(r.item.mix[0]); if (recentIds.length > 12) recentIds.shift(); }
         bg.classList.add("has-video");
         if (document.hidden) { try { v.pause(); } catch (e) { /* noop */ } }
         const want = quality();
@@ -342,6 +608,9 @@
           : { id: r.item.mix[0], slug: r.item.mix[1], q: r.q, want, note: qualityNote(want, r.q), title: titleFromSlug(r.item.mix[1]), page: pageUrl(r.item.mix[0], r.item.mix[1]), source: "Mixkit" };
         /* 写真のクロスフェードは映像の裏では止める（1枚だけ残す） */
         photoRun(false);
+        /* 補間レイヤーは新しい映像の絵で描き直す。写真→最初の映像は映像のフェードイン（2秒）が終わってから重ねる */
+        voidInterp(); fx.holdUntil = old ? 0 : Date.now() + FADE_MS + 300;
+        startFx(true, known);
         emit();
         armSwitch(switchDelay(intervalMs()));
       };
@@ -369,6 +638,8 @@
         clearTimeout(fadeTimers[from]);
         fadeTimers[from] = setTimeout(() => { fadeTimers[from] = 0; release(old); }, FADE_MS + 300);
         vCur = slot;
+        /* 継ぎ目は映像どうしのクロスフェードを見せる（補間レイヤーを下げ、終わったら新しい側で重ね直す） */
+        fx.holdUntil = Date.now() + FADE_MS + 300; fadeOutInterp(); armFrames();
         armLoop();
       }).catch(() => {});
     };
@@ -417,6 +688,7 @@
       switchTimer = setTimeout(doSwitch, ms);
     };
     const stopVideo = () => {
+      stopFx();
       cancelLoop(); clearTimeout(dimTimer); clearTimeout(cutTimer); dimEl.classList.remove("on"); bg.classList.remove("bg-cut"); cur = null;
       gen++; clearTimers(); loading = null; prepared = null; cancelLoad(0); cancelLoad(1);
       fadeTimers.forEach((t, i) => { clearTimeout(t); fadeTimers[i] = 0; });
@@ -451,12 +723,14 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
+        stopFx();
         if (vCur >= 0) { try { vids[vCur].pause(); } catch (e) { /* noop */ } }
         remainMs = switchTimer ? Math.max(0, dueAt - Date.now()) : 0;
         clearTimers(); cancelLoop();
         clearTimeout(pTimer); pTimer = 0;
       } else {
         if (vCur >= 0) { const p = vids[vCur].play(); if (p && p.catch) p.catch(() => {}); }
+        if (state.kind === "video") startFx(false);
         if (state.kind === "video" || state.kind === "loading") armSwitch(remainMs || 0);
         photoArm();
       }
@@ -506,7 +780,16 @@
         return { ...settings };
       },
       next() { if (settings.mode !== "video") return false; backoffUntil = 0; if (state.kind !== "video" && state.kind !== "loading") { apply(); return true; } armSwitch(0); return true; },
-      status: () => ({ kind: state.kind, reason: state.reason, current: state.current ? { ...state.current } : null, count: list.length, total: Array.isArray(root.MH_BG_VIDEOS) ? root.MH_BG_VIDEOS.length : 0 }),
+      /* v40: fps は表示fps（rAF の実測）、srcFps は素材fps（rVFC の実測。未計測は0）、newFps は新しい絵の枚数/秒。
+         blend=前後の絵を重ねて表示中（真の60fpsではない）、level=負荷段階（0〜4）、lite=ガラスの軽量表示 */
+      status: () => {
+        const rate = cur ? Math.round(curRate() * 100) / 100 : 0;
+        return { kind: state.kind, reason: state.reason, fps: fx.fps, targetFps: TARGET_FPS,
+          srcFps: fx.srcFps, rate, newFps: fx.srcFps && rate ? newFrameFps(fx.srcFps, rate) : 0,
+          blend: fx.blending, level: fx.ladder.level, lite: state.kind === "video" && fx.on ? lvl().lite : 0,
+          canBlend: canBlend && (vCur < 0 || !!frameApi(vids[vCur])),
+          current: state.current ? { ...state.current } : null, count: list.length, total: Array.isArray(root.MH_BG_VIDEOS) ? root.MH_BG_VIDEOS.length : 0 };
+      },
       onChange(f) { listeners.add(f); return () => listeners.delete(f); },
       cats: () => (Array.isArray(root.MH_BG_CATS) ? root.MH_BG_CATS.slice() : []),
     };

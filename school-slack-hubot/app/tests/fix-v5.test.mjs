@@ -25,7 +25,7 @@ const loginApi = async (store, runCheck) => {
 const raw = (id, extra = {}) => ({ id, subject: '件名' + id, snippet: '本文', date: new Date().toISOString(), ...extra });
 
 test('バージョン目印は v6（www 同期済み）', () => {
-  assert.match(APP_VERSION, /v(9|1\d|[23]\d)$/);
+  assert.match(APP_VERSION, /v(9|1\d|[234]\d)$/);
   assert.match(readFileSync(new URL('../www/src/session.js', here), 'utf8'), /login-gate v\$\{NUMERIC_VERSION\}`/);
 });
 

@@ -31,12 +31,42 @@ function toTs(raw, created) {
   return Number.isFinite(p) ? Math.floor(p / 1000) : 0;
 }
 
+/** 端末のタイムゾーンの壁時計で ISO 8601（+09:00 等の時差つき）。不正なら null。 */
+export function localIso(ms) {
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return null;
+  const p = (n) => String(Math.trunc(Math.abs(n))).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    + `${off >= 0 ? '+' : '-'}${p(off / 60)}:${p(off % 60)}`;
+}
+/**
+ * v40: 受信日時を端末の現地時刻にそろえる。Slack は created_at を持たず ts（秒）だけだったため、
+ * 「今日の新着」・7日グラフ・時刻表示から Slack が丸ごと抜け、「明日までに」も毎日“明日”に読み替えられていた。
+ * Gmail の UTC 表記（…Z）も日付だけ見ると日本時間の朝は前日になるので現地時刻へ直す。
+ */
+export function createdAtOf(createdAt, ts) {
+  if (typeof createdAt === 'string' && createdAt) {
+    // UTC 表記（…Z）だけ現地時刻へ直す。時差つき・時差なし・日付だけはそのまま（表記を変えない）
+    const t = Date.parse(createdAt);
+    if (Number.isFinite(t) && /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z$/i.test(createdAt.trim())) return localIso(t);
+    return clip(createdAt, 40);
+  }
+  const s = Number(ts);
+  return Number.isFinite(s) && s > 0 ? localIso(s * 1000) : null;
+}
+const ENUM = (v, list) => (list.includes(v) ? v : '');
+export const MENTION_KINDS = ['direct', 'channel', 'here', 'everyone', 'group'];
+export const CHANNEL_TYPES = ['im', 'mpim', 'private', 'public'];
+
 /** 収集生データを判定核が扱う項目形へ正規化する。不正なら null。 */
 export function normalizeItem(raw, source, opt = {}) {
   if (!raw || typeof raw !== 'object' || !SOURCES.includes(source)) return null;
   const id = clip(raw.id ?? raw.permalink ?? raw.url, 300);
   if (!id) return null;
-  const created = typeof (raw.created_at ?? raw.date) === 'string' ? clip(raw.created_at ?? raw.date, 40) : null;
+  const rawCreated = typeof (raw.created_at ?? raw.date) === 'string' ? clip(raw.created_at ?? raw.date, 40) : null;
+  const ts = toTs(raw, rawCreated);
+  const created = createdAtOf(rawCreated, ts);
   const web = safeWebLink(raw.permalink ?? raw.url, source, opt);
   const score = Number(raw.score);
   return {
@@ -49,11 +79,16 @@ export function normalizeItem(raw, source, opt = {}) {
     sender: clip(raw.sender ?? raw.from, 120),
     is_dm: Boolean(raw.is_dm),
     is_mention: Boolean(raw.is_mention),
+    // v40: 選別AIの信号（収集元が分かる分だけ。無ければ空＝不明として扱う）
+    mention_kind: ENUM(raw.mention_kind, MENTION_KINDS),
+    channel_type: ENUM(raw.channel_type, CHANNEL_TYPES),
+    is_bot: Boolean(raw.is_bot),
+    sender_title: clip(raw.sender_title, 60),
     joined: raw.joined !== false,
     score: Number.isFinite(score) ? Math.max(0, Math.min(100, Math.trunc(score))) : 50,
     judge: clip(raw.judge || source, 40),
     created_at: created,
-    ts: toTs(raw, created),
+    ts,
     read: Boolean(raw.read),
     starred: Boolean(raw.starred),
     links: web ? { web } : {},

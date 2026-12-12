@@ -459,7 +459,11 @@ test('app.js: 設定に「背景」カード（mh_bg_*・出典・注記）、�
   assert.match(app, /\["s-bg", "背景"\]/);
   assert.match(app, /bgCardHtml\(\)/);
   assert.match(app, /wireBgCard\(view\)/);
-  assert.match(app, /映像はMixkit（自然の景色だけ）から取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。/);
+  // v40: 「60fps以上で補間表示」と言い切らず、真の60fpsではないこと・実測値を出すことを明記
+  assert.match(app, /映像はMixkit（自然の景色だけ）から取得します。素材の多くは24〜30fpsです。/);
+  assert.match(app, /新しい絵そのものは増えないため真の60fps映像ではありません（表示fpsと素材fpsは実測値を表示）。/);
+  assert.match(app, /1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。/);
+  assert.doesNotMatch(app, /60fps以上で補間表示します|・60fps補間/);
   assert.match(app, /4K（2160・非常に重い）/);
   assert.match(app, /映像: ' \+ h\(st\.current\.source \|\| \"Mixkit\"\)/);
   assert.match(app, /次の映像へ/);

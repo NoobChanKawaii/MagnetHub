@@ -1,12 +1,40 @@
 // 定期チェック1回分: 収集→名寄せ→判定→暗号化ストア保存→通知候補。
 // 個人情報は端末内のみ。外部送信コードは持たない。通知は候補を返すだけ（表示はOS層）。
-import { collectAll, loginItemId, isJunkNlobby } from './collectors.js';
-import { group, mergeGroup, dedupExact, relate, looseSignature } from './core/hub.js';
+import { collectAll, loginItemId, isJunkNlobby, createdAtOf } from './collectors.js';
+import { group, mergeGroup, dedupExact, relate, looseSignature, daysLeft } from './core/hub.js';
 import { extractDeadline } from './core/deadline.js';
-import { judgeItem, actionEvidence } from './core/judge.js';
+import { judgeItem } from './core/judge.js';
 import { summarize, brief } from './core/summary.js';
-import { defaultProfiles, normalizeProfiles } from './core/filters.js';
+import { defaultProfiles, normalizeProfiles, courseChannelSets } from './core/filters.js';
+import { importanceSignals, signalAdjustments, applyImportancePolicy } from './core/importance.js';
 import { localAiJudge } from './local-ai.js';
+
+const clampInt = (v, lo, hi, def) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+/**
+ * 設定 → 判定オプション。画面・定期チェック・通知で同じものを使う。
+ * v39 までは閾値・キーワードルール・チャンネル優先度・除外チャンネル・自分の名前・コースが判定に一切渡っておらず、
+ * 設定画面の「保存すると即座に重要度に反映」は事実と違っていた。
+ */
+export function judgeOptFromSettings(settings = {}, extra = {}) {
+  const s = settings && typeof settings === 'object' ? settings : {};
+  let high = clampInt(s.thresholds?.high, 1, 100, 80), medium = clampInt(s.thresholds?.medium, 0, 99, 60);
+  if (medium >= high) medium = high - 1;
+  const chName = (c) => String(c ?? '').replace(/^#/, '').trim();
+  return {
+    thresholds: { high, medium },
+    myNames: (Array.isArray(s.workspace?.my_names) ? s.workspace.my_names : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()).slice(0, 20),
+    channelSets: courseChannelSets(s.course),
+    rules: (Array.isArray(s.rules) ? s.rules : []).filter(r => r && typeof r.keyword === 'string' && r.keyword.trim() && Number.isFinite(Number(r.weight)))
+      .map(r => ({ keyword: r.keyword.trim(), weight: clampInt(r.weight, -100, 100, 0) })).filter(r => r.weight).slice(0, 200),
+    channelPriority: Object.fromEntries((Array.isArray(s.channels) ? s.channels : [])
+      .filter(c => c && chName(c.name) && ['high', 'low'].includes(c.priority)).map(c => [chName(c.name), c.priority])),
+    excludedChannels: (Array.isArray(s.excluded_channels) ? s.excluded_channels : []).map(chName).filter(Boolean),
+    unjoinedRequiresInterest: s.scope?.unjoined_requires_interest !== false,
+    mergeWindowHours: clampInt(s.hub?.merge?.window_hours, 1, 24 * 14, 72),
+    mergeThreshold: s.hub?.merge?.enabled === false ? 2 : (Number(s.hub?.merge?.threshold) > 0 ? Number(s.hub.merge.threshold) : 0.6),
+    ...extra,
+  };
+}
 
 export const MAX_ITEMS = 1000;
 
@@ -28,25 +56,50 @@ export function isPastDeadline(deadline, now = Date.now()) {
 /** 保存済み項目を名寄せ・判定して表示順に並べる（定期チェックと画面で共通）。 */
 export function judgeAll(raw, profile, judgeOpt = {}) {
   // ①100%同じもの（同じID・完全一致）だけ統合 ②別の連絡網の同じ連絡を束ねる ③判定 ④似た再通知を見分ける
-  return relate(group(dedupExact(raw.filter(it => !isJunkNlobby(it)).map(it => ({ ...it }))), judgeOpt.mergeWindowHours, judgeOpt.mergeThreshold).map(g => {
+  const nowMs = judgeOpt.now ?? Date.now();
+  const th = judgeOpt.thresholds ?? { high: 80, medium: 60 };
+  const blockById = new Map((profile.blocks ?? []).map(b => [b.id, b]));
+  const excluded = new Set((judgeOpt.excludedChannels ?? []).map(c => String(c).normalize('NFKC').toLowerCase()));
+  // v40: 保存済みの Slack 項目（created_at なし）は ts から現地時刻を補う（「今日」の件数・相対締切の基準日が狂わないように）
+  const prep = (it) => (it.created_at || !it.ts ? { ...it } : { ...it, created_at: createdAtOf(null, it.ts) });
+  return relate(group(dedupExact(raw.filter(it => !isJunkNlobby(it)).map(prep)), judgeOpt.mergeWindowHours, judgeOpt.mergeThreshold).map(g => {
     const merged = mergeGroup(g);
     const judged = judgeItem(merged, {
-      blocks: profile.blocks, strictProfile: profile.strict === true || profile.id === 'focus', thresholds: judgeOpt.thresholds,
-      myNames: judgeOpt.myNames, channelSets: judgeOpt.channelSets,
+      blocks: profile.blocks, strictProfile: profile.strict === true || profile.id === 'focus', thresholds: th,
+      myNames: judgeOpt.myNames, channelSets: judgeOpt.channelSets, rules: judgeOpt.rules,
+      channelPriority: merged.is_dm ? null : (judgeOpt.channelPriority?.[merged.channel] ?? null),
+      unjoinedRequiresInterest: judgeOpt.unjoinedRequiresInterest,
       learned: judgeOpt.learned, learningCap: judgeOpt.learningCap,
     });
     const ai = localAiJudge(merged, { enabled: judgeOpt.localAi !== false });
-    const th = judgeOpt.thresholds ?? { high: 80, medium: 60 };
-    let score = Math.max(0, Math.min(100, judged.score + ai.adj));
     const bd = ai.adj ? [...judged.score_breakdown, { label: 'ローカルAI判定' + (ai.reasons.length ? `（${ai.reasons.join('・')}）` : ''), value: ai.adj }] : [...judged.score_breakdown];
     // v36 追加: 締切を過ぎたもの（応募など過ぎたら意味がない連絡）は締切として扱わない。連絡は残す。
-    const nowMs = judgeOpt.now ?? Date.now();
     const pastDue = isPastDeadline(judged.deadline, nowMs);
     const live = pastDue ? { ...judged, deadline: null } : judged;
-    // 期限・提出・個人宛てなど行動が要る根拠が無いものは「高」にしない（キーワードの重ね掛けで大げさに見えないように）
-    if (score >= th.high && !actionEvidence({ ...merged, ...live })) {
-      bd.push({ label: '行動が要る根拠（期限・提出・個人宛てなど）が無いため「中」まで', value: th.high - 1 - score });
-      score = th.high - 1;
+    // v40: 選別AI。送信者区分・宛先・行動要求の強さ・締切の種類と近さ・同報数・新しさ・既読から加減し、理由を内訳に残す
+    let score = judged.score + ai.adj;
+    const system = merged.kind === 'login_required' || merged.kind === 'login_ok';
+    let sig = null;
+    if (!system) {
+      sig = importanceSignals({ ...merged, deadline: live.deadline }, {
+        now: nowMs, myNames: judgeOpt.myNames, channelSets: judgeOpt.channelSets,
+        daysLeft: live.deadline?.due ? daysLeft(live.deadline.due, nowMs) : null, pastDue });
+      for (const l of signalAdjustments(sig)) { bd.push(l); score += l.value; }
+    }
+    score = Math.max(0, Math.min(100, score));
+    if (sig) {
+      // 利用者の明示意図（自作ブロックの上げる/必ず重要、または学習で+10以上）は上限の対象外。「要る/要らない」は項目ごとに最優先
+      const userBlocks = (judged.filter.matched ?? []).map(m => blockById.get(m.id)).filter(b => b && !b.preset && ['boost', 'pin'].includes(b.action?.op));
+      const pinBlock = (profile.blocks ?? []).find(b => b.enabled && b.name === judged.filter.pinned);
+      const vote = (merged.member_ids ?? [merged.id]).map(id => judgeOpt.votes?.[id]?.vote).find(v => v) ?? 0;
+      const pol = applyImportancePolicy(score, sig, { th, vote, pinned: judged.filter.pinned,
+        userIntent: userBlocks.length > 0 || (judged.filter.learned ?? 0) >= 10, userPin: Boolean(pinBlock && !pinBlock.preset) });
+      for (const l of pol.lines) bd.push(l);
+      score = pol.score;
+    }
+    let hidden = judged.hidden;
+    if (!hidden && !system && !merged.is_dm && merged.channel && excluded.has(String(merged.channel).normalize('NFKC').toLowerCase())) {
+      hidden = { kind: 'excluded', label: `除外チャンネル（#${merged.channel}）` };
     }
     const full = merged.body || merged.title || '';
     const level = score >= th.high ? 'high' : score >= th.medium ? 'medium' : 'low';
@@ -54,9 +107,9 @@ export function judgeAll(raw, profile, judgeOpt = {}) {
     const b = brief({ ...merged, ...judged, level }, { now: nowMs });
     // 当日でも時刻を過ぎた締切（brief が「締切 今日（時刻を過ぎました）」）も過ぎた扱い
     const past = pastDue || (b.expired && /^締切/.test(b.when) && judged.deadline?.due && judged.deadline.due <= localDay(nowMs));
-    return { ...merged, ...judged, score, level,
+    return { ...merged, ...judged, score, level, hidden, excluded: hidden?.kind === 'excluded',
       deadline: past ? null : judged.deadline, deadline_past: past ? judged.deadline : null,
-      local_ai: ai, summary: summarize(full), brief: b, display_level: b.display_level, expired: b.expired, score_breakdown: bd };
+      local_ai: ai, signals: sig, summary: summarize(full), brief: b, display_level: b.display_level, expired: b.expired, score_breakdown: bd };
   })).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }
 
@@ -72,7 +125,8 @@ export async function runCollection(collectors, store, opt = {}) {
   const profiles = await loadProfiles(store);
   const activeId = opt.profileId ?? (await store.get('active_profile'));
   const profile = profiles.find(p => p.id === activeId) ?? profiles[0];
-  const judgeOpt = { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets, learned: opt.learned, learningCap: opt.learningCap };
+  // v40: 定期チェック（通知）も画面と同じ判定オプション（設定＋学習＋要る/要らない）で判定する
+  const judgeOpt = opt.judgeOpt ?? { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets, learned: opt.learned, learningCap: opt.learningCap };
 
   // 通知済みかどうかは名寄せ後の束で見る。束の誰か1件でも前回からあれば、
   // 新しい出所が既存の束に加わっただけ（または代表が入れ替わっただけ）なので再通知しない。
@@ -129,7 +183,8 @@ export async function runCollection(collectors, store, opt = {}) {
   }
   await store.set('items', all);
   const prevState = (await store.get('state').catch(() => null)) ?? {};
-  await store.set('state', { ...prevState, lastRunAt: nowIso, status, profileId: profile.id, judgeOpt });
+  const { learned: _l, votes: _v, ...slimOpt } = judgeOpt; // 学習の写しは state に重複保存しない
+  await store.set('state', { ...prevState, lastRunAt: nowIso, status, profileId: profile.id, judgeOpt: slimOpt });
 
   const notifications = judged.filter(it =>
     !it.hidden && it.level === 'high' && !it.expired && !it.read

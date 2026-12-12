@@ -39,7 +39,8 @@ function checkName(name) {
 export class SecureStore {
   // storage: {get(k), set(k,v), delete(k), keys()} — 実機では暗号化ファイル/DB、試作ではMap
   // keyProvider: {load(): Promise<CryptoKey|null>, save(key), destroy()} — 実機ではOS安全領域
-  constructor(storage, keyProvider) { this.storage = storage; this.keyProvider = keyProvider; this.key = null; }
+  constructor(storage, keyProvider) { this.storage = storage; this.keyProvider = keyProvider; this.key = null; this.rev = 0; }
+  // v40: rev は書き込みのたびに増える版数。画面側の判定結果キャッシュの鍵に使う（書き込み中に読んだ結果を使い回さないよう前後で増やす）
   async init() {
     this.key = await this.keyProvider.load();
     if (!this.key) { this.key = await generateDataKey(); await this.keyProvider.save(this.key); }
@@ -58,7 +59,8 @@ export class SecureStore {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(name) },
       key, enc.encode(JSON.stringify(value)));
-    await this.storage.set(name, JSON.stringify({ v: FORMAT, iv: b64(iv), ct: b64(ct) }));
+    this.rev++;
+    try { await this.storage.set(name, JSON.stringify({ v: FORMAT, iv: b64(iv), ct: b64(ct) })); } finally { this.rev++; }
   }
   async get(name) {
     checkName(name);
@@ -77,9 +79,9 @@ export class SecureStore {
     catch { throw new SecureStoreError(`復号できません（改ざん・入れ替えの可能性）: ${name}`); }
     return JSON.parse(dec.decode(pt));
   }
-  async delete(name) { checkName(name); await this.storage.delete(name); }
+  async delete(name) { checkName(name); this.rev++; try { await this.storage.delete(name); } finally { this.rev++; } }
   async wipeAll() { // 完全削除: データと鍵の両方。データ削除が途中で失敗しても鍵は必ず破棄する（暗号学的消去）
-    this.key = null;
+    this.key = null; this.rev++;
     let err = null;
     try {
       for (const k of await this.storage.keys()) await this.storage.delete(k);

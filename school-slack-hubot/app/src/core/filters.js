@@ -192,10 +192,30 @@ export function normalizeProfiles(profiles, extraPresets = []) {
 }
 
 // ---------- 判定 ----------
+// Slack の生の一斉同報記法（v39 以前に保存された本文に残っている）
+const RAW_BROADCAST = /<!(channel|here|everyone)\b|<!subteam\^/;
 export function mentionType(it) {
+  // v40: 収集元が個人宛て/一斉同報を区別できる場合はそれを優先（本文に @channel と自分宛てが両方あれば自分宛て）
+  const mk = it.mention_kind;
+  if (mk === 'direct') return 'direct';
+  if (mk === 'channel' || mk === 'here' || mk === 'everyone' || mk === 'group') return 'broadcast';
   const text = (it.title || '') + '\n' + (it.body || '');
-  if (BROADCAST.test(text)) return 'broadcast';
+  if (BROADCAST.test(text) || RAW_BROADCAST.test(text)) return 'broadcast';
   return it.is_mention ? 'direct' : 'none';
+}
+
+/** v40: 英数字だけの短い語（ta・due 等）は単語として一致させる（tanaka・residue に当てない）。日本語は部分一致のまま。 */
+export function termHit(text, term) {
+  const t = norm(term);
+  if (!t) return false;
+  if (!/^[a-z0-9][a-z0-9 ._-]*$/.test(t)) return text.includes(t);
+  let i = text.indexOf(t);
+  while (i >= 0) {
+    const before = text[i - 1], after = text[i + t.length];
+    if (!/[a-z0-9]/.test(before ?? '') && !/[a-z0-9]/.test(after ?? '')) return true;
+    i = text.indexOf(t, i + 1);
+  }
+  return false;
 }
 
 function inWindow(hm, start, end) {
@@ -250,7 +270,7 @@ export function blockMatches(b, it, ctx = {}) {
   const results = [];
   if (m.keywords.length) {
     const kws = m.keywords.flatMap(k => k === '@me' ? (ctx.my_names ?? []) : [k]);
-    results.push(kws.some(k => norm(k) && text.includes(norm(k))));
+    results.push(kws.some(k => termHit(text, k)));
   }
   if (m.channels.length) {
     const sets = ctx.channel_sets ?? {};
@@ -258,8 +278,9 @@ export function blockMatches(b, it, ctx = {}) {
     results.push(!it.is_dm && pats.some(c => globMatch(c, it.channel || '')));
   }
   if (m.senders.length) {
-    const sender = norm(it.sender);
-    results.push(Boolean(sender) && m.senders.some(s => norm(s) && sender.includes(norm(s))));
+    // v40: 送信者は表示名に加えて Slack の肩書き（sender_title）も見る。「ta」は単語一致（tanaka を TA にしない）
+    const who = norm([it.sender || '', it.sender_title || ''].join(' '));
+    results.push(Boolean(who.trim()) && m.senders.some(s => termHit(who, s)));
   }
   if (m.kinds.length) results.push(m.kinds.includes(it.kind));
   if (m.mention) results.push((ctx._mention ?? mentionType(it)) === m.mention);
@@ -276,7 +297,7 @@ export function blockMatches(b, it, ctx = {}) {
   }
   if (!results.length) return false;
   const ok = m.mode === 'all' ? results.every(Boolean) : results.some(Boolean);
-  if (ok && m.exclude_keywords.length && m.exclude_keywords.some(k => norm(k) && text.includes(norm(k)))) return false;
+  if (ok && m.exclude_keywords.length && m.exclude_keywords.some(k => termHit(text, k))) return false;
   return ok;
 }
 

@@ -75,28 +75,49 @@ if (ka[i] > kb[i]) return 1;
 return 0;
 }
 
-/** 項目を名寄せした束のリストを返す（各束は項目のリスト。先頭が代表）。入力順は問わない。 */
+/** 前計算した {sig, bg} 同士の similarity（結果は similarity(a.sig, b.sig) と同じ）。 */
+function simPre(a, b) {
+if (a.sig === b.sig) return 1;
+const [sm, lg] = a.bg.size <= b.bg.size ? [a.bg, b.bg] : [b.bg, a.bg];
+let inter = 0;
+for (const g of sm) if (lg.has(g)) inter++;
+const dice = (2 * inter) / (a.bg.size + b.bg.size);
+const cover = sm.size >= 8 ? inter / sm.size : 0;
+return Math.max(dice, cover * 0.95);
+}
+
+/**
+ * 項目を名寄せした束のリストを返す（各束は項目のリスト。先頭が代表）。入力順は問わない。
+ * v40 軽量化: v39 までは全組み合わせで毎回 bigram 集合を作り直し（1000件で約7秒・画面の1リクエストごと）、
+ * 判定結果は同じまま、署名と bigram を1回だけ作り、時間窓（既定72時間）を外れた束は以後比べないようにした。
+ */
 export function group(items, windowHours = 72, threshold = 0.6) {
 const work = [...items].sort((x, y) => (x.ts || 0) - (y.ts || 0) || String(x.id || '').localeCompare(String(y.id || '')));
-const sigs = new Map(work.map(it => [it, signature(it.title, it.body)]));
+const win = windowHours * 3600;
+const pre = new Map(work.map(it => { const sig = signature(it.title, it.body); return [it, { sig, bg: bigrams(sig), len: Array.from(sig).length }]; }));
 const groups = [];
+let active = [];
 for (const it of work) {
-const probe = {...it, _sig: sigs.get(it)};
+const a = pre.get(it), ts = it.ts || 0;
 let best = null, bestSim = 0;
-for (const g of groups) {
-if (g.some(m => m.source === it.source)) continue; // 1つの束には各ソース1件まで
-let ok = false, top = 0;
-for (const m of g) {
-if (sameNotice(probe, {...m, _sig: sigs.get(m)}, windowHours, threshold)) {
-ok = true;
-top = Math.max(top, similarity(sigs.get(it), sigs.get(m)));
+if (ts && a.len >= 6) {
+active = active.filter(g => g.maxTs >= ts - win);
+for (const g of active) {
+if (g.srcs.has(it.source)) continue; // 1つの束には各ソース1件まで
+let top = 0;
+for (const m of g.members) {
+const b = pre.get(m);
+if (!m.ts || Math.abs(ts - m.ts) > win || b.len < 6) continue;
+const sim = simPre(a, b);
+if (sim >= threshold && sim > top) top = sim;
+}
+if (top > bestSim) { best = g; bestSim = top; }
 }
 }
-if (ok && top > bestSim) { best = g; bestSim = top;}
+if (best) { best.members.push(it); best.srcs.add(it.source); best.maxTs = Math.max(best.maxTs, ts); }
+else { const g = { members: [it], srcs: new Set([it.source]), maxTs: ts }; groups.push(g); if (ts) active.push(g); }
 }
-if (best) best.push(it); else groups.push([it]);
-}
-return groups.map(g => [...g].sort(cmpKey));
+return groups.map(g => [...g.members].sort(cmpKey));
 }
 
 /** 束を1件の表示用項目にする。代表の項目を土台に、出所と束ねた項目の要約を足す。 */

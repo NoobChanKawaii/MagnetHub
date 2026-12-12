@@ -70,9 +70,13 @@
     return blocks.slice(0, 100).map(function (e) {
       var authorM = /<author[\s>][\s\S]*?<\/author>/i.exec(e), author = authorM ? authorM[0] : '';
       var linkM = /<link\b[^>]*\bhref\s*=\s*"([^"]*)"/i.exec(e) || /<link\b[^>]*\bhref\s*=\s*'([^']*)'/i.exec(e);
-      return { id: xmlTag(e, 'id'), title: xmlTag(e, 'title'), body: xmlTag(e, 'summary'),
-        sender: author ? (xmlTag(author, 'name') || xmlTag(author, 'email')) : '',
+      // v40: 自動配信（no-reply 等）かどうかだけを判定に使う（アドレス自体は保存しない）
+      var email = author ? xmlTag(author, 'email') : '';
+      var it = { id: xmlTag(e, 'id'), title: xmlTag(e, 'title'), body: xmlTag(e, 'summary'),
+        sender: author ? (xmlTag(author, 'name') || email) : '',
         created_at: xmlTag(e, 'issued') || xmlTag(e, 'modified'), url: linkM ? xmlText(linkM[1]) : '', kind: 'mail', read: false };
+      if (/(^|[._+-])(no-?reply|do-?not-?reply|notifications?|mailer-daemon|newsletters?)([._+-]|@)/i.test(email)) it.is_bot = true;
+      return it;
     }).filter(function (it) { return it.id; });
   }
 
@@ -231,20 +235,24 @@
     var targets = unread.slice(0, 12);
     // 13件目以降の未読チャンネルは今回読んでいない → 「今回に無い=既読」とみなしてはいけない
     var truncated = unread.length > targets.length;
-    var cache = {};
+    var cache = {}, titles = {};
     try { cache = JSON.parse(env.localStorage.getItem('mh_user_names') || '{}') || {}; } catch (e) { cache = {}; }
+    // v40: 送信者区分（教職員/メンター/TA 等）の判定用に Slack プロフィールの肩書き（title）も同じ users.info から覚える（追加通信なし・端末内のみ）
+    try { titles = JSON.parse(env.localStorage.getItem('mh_user_titles') || '{}') || {}; } catch (e) { titles = {}; }
     // 時間予算: Rust 側の 90 秒で丸ごと時間切れ（0件・失敗）にならないよう、予算内で取れた分を返す
     var t0 = Date.now(), budgetMs = opt && opt.budgetMs != null ? opt.budgetMs : 60000;
     var lookups = 0, maxLookups = opt && opt.maxLookups != null ? opt.maxLookups : 40, partial = false;
     async function userName(id) {
       if (!id) return '';
-      if (cache[id]) return cache[id];
-      if (Object.keys(cache).length > 2000) cache = {};
+      // 名前と肩書きの両方を覚えていれば引かない（v39以前に名前だけ覚えた相手は、上限内で肩書きを引き直す）
+      if (cache[id] && typeof titles[id] === 'string') return cache[id];
+      if (Object.keys(cache).length > 2000) { cache = {}; titles = {}; }
       // 名前引き（users.info）は1回あたり上限付き。超えた分は ID のまま（次回以降キャッシュで埋まる）
-      if (lookups >= maxLookups || Date.now() - t0 >= budgetMs) return id;
+      if (lookups >= maxLookups || Date.now() - t0 >= budgetMs) return cache[id] || id;
       lookups++;
       try { var u = (await call('users.info', { user: id })).user || {}; var p = u.profile || {};
-        cache[id] = p.display_name || p.real_name || u.name || id; } catch (e) { return id; } // 失敗は覚えない（次回再取得）
+        cache[id] = p.display_name || p.real_name || u.name || id;
+        titles[id] = (u.is_bot ? 'bot ' : '') + String(p.title || '').slice(0, 60); } catch (e) { return cache[id] || id; } // 失敗は覚えない（次回再取得）
       return cache[id];
     }
     var items = [], histFail = null, histOk = 0;
@@ -261,16 +269,26 @@
         var msg = hist.messages[m];
         if (msg.subtype && msg.subtype !== 'bot_message' && msg.subtype !== 'thread_broadcast') continue;
         var text = String(msg.text || '');
-        var mention = text.indexOf('<@' + me + '>') >= 0 || /<!(here|channel|everyone)/.test(text);
+        // v40: 個人宛て（<@自分>）と一斉同報（<!channel>/<!here>/<!everyone>/<!subteam^…>）を区別する。
+        // 以前は両方を is_mention=true にし、本文の <!channel> も残していたため、一斉同報が「自分宛てメンション」と判定されていた。
+        var direct = text.indexOf('<@' + me + '>') >= 0;
+        var bc = /<!(channel|here|everyone)\b/.exec(text) || (/<!subteam\^/.test(text) ? [0, 'group'] : null);
+        var mentionKind = direct ? 'direct' : bc ? bc[1] : '';
         var sender = msg.user ? await userName(msg.user) : (msg.username || (msg.bot_profile && msg.bot_profile.name) || '');
-        text = text.replace(/<@([A-Z0-9]+)>/g, function (_, id) { return '@' + (cache[id] || id); });
+        text = text.replace(/<@([A-Z0-9]+)>/g, function (_, id) { return '@' + (cache[id] || id); })
+          .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/g, '@$1')
+          .replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g, function (_, n) { return n ? (n.charAt(0) === '@' ? n : '@' + n) : '@group'; })
+          .replace(/<#[A-Z0-9]+\|([^>]*)>/g, '#$1');
+        var isBot = !!(msg.bot_id || msg.subtype === 'bot_message' || msg.bot_profile) || (msg.user && /^bot /.test(titles[msg.user] || ''));
         items.push({ id: st.id + '-' + msg.ts, channel: isDm ? dmName : (conv.name || ''), sender: sender, text: text,
-          ts: Math.floor(Number(msg.ts)), is_dm: isDm || !!conv.is_mpim, is_mention: mention, joined: true,
+          ts: Math.floor(Number(msg.ts)), is_dm: isDm || !!conv.is_mpim, is_mention: !!mentionKind, mention_kind: mentionKind, joined: true,
+          channel_type: isDm ? 'im' : conv.is_mpim ? 'mpim' : conv.is_private ? 'private' : 'public', is_bot: isBot,
+          sender_title: msg.user ? String(titles[msg.user] || '').replace(/^bot /, '') : '',
           permalink: 'https://n-highschool.slack.com/archives/' + st.id + '/p' + String(msg.ts).replace('.', ''),
-          read: Number(msg.ts) <= Number(st.last_read || 0), kind: isDm ? 'dm_unread' : mention ? 'mention' : 'channel_post' });
+          read: Number(msg.ts) <= Number(st.last_read || 0), kind: isDm ? 'dm_unread' : mentionKind ? 'mention' : 'channel_post' });
       }
     }
-    try { env.localStorage.setItem('mh_user_names', JSON.stringify(cache)); } catch (e) { /* 無視 */ }
+    try { env.localStorage.setItem('mh_user_names', JSON.stringify(cache)); env.localStorage.setItem('mh_user_titles', JSON.stringify(titles)); } catch (e) { /* 無視 */ }
     if (histFail && !histOk) throw histFail;
     // 一部チャンネルが取れなかった回は「無い=既読」とみなさない
     return { items: items, unreadSnapshot: !histFail && !partial && !truncated };

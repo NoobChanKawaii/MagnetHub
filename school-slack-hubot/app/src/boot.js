@@ -5,7 +5,9 @@ import { createLocalApi, installFetchBridge, WIPE_CONFIRM, STALE_MS } from './lo
 import { platformKeyProvider } from './key-provider.js';
 import { createRunCheck, webviewFetchers, tauriFetchers, consumePendingCheck } from './run-check.js';
 import { Scheduler, MIN_INTERVAL_MS } from './scheduler.js';
-import { SLACK_WORKSPACE, APP_VERSION } from './session.js';
+import { SLACK_WORKSPACE } from './session.js';
+import { APP_VERSION as APP_NUM } from './update-keys.js';
+import { getUpdateChannel, manifestUrlsForChannel } from './app-updater.js';
 
 /** 暗号文（SecureStore が出す {v,iv,ct} JSON）だけを置く保存領域。鍵はここに置かない。 */
 export function webStorageBackend(ls, prefix = 'mh.enc.') {
@@ -73,6 +75,24 @@ export function lockAppScreen(env = globalThis) {
   }
   doc.body.classList?.add('mh-locked');
 }
+/** v40: 読み込み画面の進み具合（段階ごとに進み、後戻りしない）。棒の伸びは transform（合成側）で、
+ *  上を流れる光は止まらないので固まって見えない。#mh-splash が無い・消えた後は何もしない。 */
+export function splashStep(pct, text, env = globalThis) {
+  const doc = env.document, sp = doc?.getElementById?.('mh-splash');
+  if (!sp || sp.classList?.contains?.('done')) return false;
+  const bar = sp.querySelector?.('.mh-splash-bar'), fill = bar?.querySelector?.('b'), sub = doc.getElementById?.('mh-splash-sub');
+  const now = Number(bar?.getAttribute?.('aria-valuenow')) || 0;
+  const p = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+  if (p < now) return false;
+  bar?.setAttribute?.('aria-valuenow', String(p));
+  if (fill?.style) fill.style.transform = `scaleX(${Math.max(0.06, p / 100)})`;
+  if (sub && text) sub.textContent = String(text);
+  return true;
+}
+export function hideSplash(env = globalThis) {
+  const sp = env.document?.getElementById?.('mh-splash');
+  if (sp && !sp.classList?.contains?.('done')) { sp.classList?.add?.('done'); (env.setTimeout ?? setTimeout)(() => sp.remove?.(), 600); }
+}
 export function unlockAppScreen(env = globalThis) { env.document?.body?.classList?.remove('mh-locked'); }
 
 const GOOGLE_G = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>';
@@ -111,11 +131,13 @@ export function showLoginGate(api, env = globalThis) {
   lockAppScreen(env);
   return new Promise((resolve) => {
     const doc = env.document;
+    hideSplash(env);
     const wrap = doc.createElement('div');
     wrap.className = 'login-gate';
     wrap.innerHTML =
       '<section class="card" style="width:min(440px,94vw)"><div class="card-h"><h2>MagnetHub</h2></div><div class="card-b">' +
-      `<p class="note small">バージョン: ${APP_VERSION}${betaChannel(env) ? '（ベータ）' : ''}</p>` +
+      // v40: 版表示はどの画面も「v40（ベータ）」にそろえる（以前はログイン画面だけ内部名「2026-12-11 login-gate v40」）
+      `<p class="note small">バージョン: v${APP_NUM}${betaChannel(env) ? '（ベータ）' : ''}</p>` +
       `<p class="note">Slackワークスペース：<b>${SLACK_WORKSPACE.name}</b>（${SLACK_WORKSPACE.domain}）</p>` +
       '<p class="note">学校アカウントでログインするだけで、Slack・Gmail・N Lobbyの自動収集が始まります。あとの入力はありません。</p>' +
       `<button class="mh-google-btn" id="mh-google-login" type="button">${GOOGLE_G}<span>Googleでログイン</span></button>` +
@@ -202,7 +224,15 @@ export async function bootApp({ env = globalThis, keyProvider, storage, runCheck
   await store.init();
   // 実収集: 明示注入が無ければ WebView プラグイン取得で結線（有効ソースは collect_config 次第）
   const check = runCheck ?? createRunCheck({ store, fetchers: webviewFetchers(env) ?? tauriFetchers(env) ?? {} });
-  const api = createLocalApi({ store, runCheck: check, staleMs: env.Capacitor ? STALE_MS.android : STALE_MS.pc });
+  // v40: 設定・監視状態の「遠隔アップデート」表示は、実際に使うチャンネルと前回の起動時確認の結果（端末内）から作る
+  const updateInfo = () => {
+    const channel = getUpdateChannel(env.localStorage);
+    const u = manifestUrlsForChannel(channel);
+    let last = null;
+    try { last = JSON.parse(env.localStorage?.getItem?.('mh_update_last') || 'null'); } catch { last = null; }
+    return { channel, urls: [u.manifestUrl, ...u.extraManifestUrls], last };
+  };
+  const api = createLocalApi({ store, runCheck: check, staleMs: env.Capacitor ? STALE_MS.android : STALE_MS.pc, updateInfo });
   // 定期実行が残した要チェックがあれば起動時に1回回す（失敗しても起動は止めない）
   consumePendingCheck(env).then(p => { if (p) return check('periodic'); }).catch(() => {});
   const uninstall = installFetchBridge(api, env);

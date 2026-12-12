@@ -1,6 +1,6 @@
 // UI（www/app.js）が叩く ./api/* を、サーバーなしで端末内処理に接続するブリッジ。
 // デザイン資産は変更しない。判定は core/、保存は暗号化ストアのみ。
-import { loadProfiles, judgeAll } from './pipeline.js';
+import { loadProfiles, judgeAll, judgeOptFromSettings, localDay } from './pipeline.js';
 import { SOURCES } from './core/hub.js';
 import { normalizeProfiles, FilterError, presetCatalog } from './core/filters.js';
 import { SecureStoreError } from './secure-store.js';
@@ -8,6 +8,7 @@ import { login, getSession, logout, SLACK_WORKSPACE, APP_VERSION } from './sessi
 import { conciergeReply, applyProposal } from './concierge.js';
 import { loadLearning, recordFeedback, learnedWeights, feedbackOf } from './learning.js';
 import { digestConfig, nearDeadlines } from './morning-digest.js';
+import { UPDATE_PUBLIC_KEYS, BUNDLED_VERSIONS, DEFAULT_MANIFEST_URL, APP_VERSION as APP_NUM } from './update-keys.js';
 
 /** 完全削除の確認トークン。UI は利用者の明示確認を経たときだけこれを送る（誤爆・誤送信で消えないように）。 */
 export const WIPE_CONFIRM = 'DELETE_ALL_LOCAL_DATA';
@@ -86,9 +87,24 @@ export function collectState(source, enabled, st, running) {
 /** 最終チェックがこれより古ければ「監視停止の疑い」（PC は 60 秒周期、Android は約15分周期） */
 export const STALE_MS = { pc: 10 * 60e3, android: 45 * 60e3 };
 
-export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, now = () => Date.now() }) {
+/** 端末の現地日付 YYYY-MM-DD（created_at の文字列を切るのではなく時刻として読む。Slack は ts から） */
+export function itemDay(it) {
+  const t = Date.parse(it?.created_at || '');
+  const ms = Number.isFinite(t) ? t : (Number(it?.ts) > 0 ? Number(it.ts) * 1000 : NaN);
+  return Number.isFinite(ms) ? localDay(ms) : '';
+}
+
+export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, now = () => Date.now(), updateInfo = null }) {
   let mockMode=false, mockAllRead=false;
+  const nowMs = now; // 画面の dashboard 内で now を Date として使うための別名
+  // v40: 判定結果のキャッシュ。v39 までは /api/* 1回ごとに「全件復号→名寄せ(O(n²))→判定→要約」をやり直しており、
+  // 新着画面は1回の表示で12回（件数タブ7＋連絡網4＋一覧1）、1000件なら12回分の全件判定が走っていた。
+  // 鍵は暗号化ストアの書き込み版数（rev）＋分（締切の「今日」等は時刻で変わる）。rev を持たないストアではキャッシュしない。
+  let cache = null;
   async function judgedItems() {
+    const rev = store.rev;
+    const key = typeof rev === 'number' ? `${rev}|${Math.floor(now() / 60000)}|${mockAllRead}` : null;
+    if (key && cache?.key === key) { mockMode = cache.mock; return cache.items; }
     let raw = (await store.get('items')) ?? [];
     // 架空モックはログイン前だけ。ログイン後は実データのみ（0件なら0件と、収集状況を正直に出す）
     mockMode = !raw.length && !(await getSession(store));
@@ -97,12 +113,16 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
     const state = (await store.get('state')) ?? {};
     const active = (await store.get('active_profile')) ?? state.profileId;
     const profile = profiles.find(p => p.id === active) ?? profiles[0];
-    // 定期チェック（通知判定）と同じ条件で判定する（画面と通知で重要度が食い違わないように）
+    // 定期チェック（通知判定）と同じ条件で判定する（画面と通知で重要度が食い違わないように）。
+    // v40: 設定画面の閾値・キーワードルール・チャンネル優先度・除外・自分の名前・コースを毎回の判定に反映する
     const settings = defaultSettings(await store.get('settings'));
     const learning = await loadLearning(store);
-    const judgeOpt = { ...(state.judgeOpt ?? {}),
-      learned: learnedWeights(learning, settings.learning), learningCap: settings.learning.cap };
-    return judgeAll(raw, profile, judgeOpt).map(it=>({excluded:false,category:'',feedback:feedbackOf(learning,it),...it,feedback:feedbackOf(learning,it)}));
+    const judgeOpt = judgeOptFromSettings(settings, { now: now(),
+      learned: learnedWeights(learning, settings.learning), learningCap: settings.learning.cap,
+      votes: settings.learning.enabled === false ? {} : learning.votes });
+    const items = judgeAll(raw, profile, judgeOpt).map(it=>({excluded:false,category:'',...it,feedback:feedbackOf(learning,it)}));
+    if (key && store.rev === rev) cache = { key, items, mock: mockMode };
+    return items;
   }
 
   async function filtersPayload() {
@@ -133,6 +153,20 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
       last_check:last!==null?new Date(last).toISOString():null,monitor:{},last_login_event:null,queue:f,state:f,resident_config:f,record_count:items.length,
       resident_watch_channels:null,site_watch_channels:[],judge:{...LOCAL_JUDGE},
       collecting:!!runCheck?.running,hub}; }
+  function updatePayload() {
+    let info = {};
+    try { info = updateInfo?.() ?? {}; } catch { info = {}; }
+    const last = info.last && typeof info.last === 'object' ? info.last : null;
+    const RES = { 'up-to-date': 'up_to_date', applying: 'applied', error: 'error', unsupported: 'available' };
+    return { configured: true, check_on_launch: true, check_minutes: 0, auto_apply: true,
+      channel: info.channel === 'beta' ? 'beta' : 'stable', manifest_urls: Array.isArray(info.urls) ? info.urls : [],
+      manifest_url: (Array.isArray(info.urls) && info.urls[0]) || DEFAULT_MANIFEST_URL,
+      versions: { app: APP_NUM, presets: BUNDLED_VERSIONS.presets, rules: BUNDLED_VERSIONS.rules },
+      signing: UPDATE_PUBLIC_KEYS.length > 0,
+      last_check: last?.at ?? null, last_result: last ? (RES[last.status] ?? 'error') : 'never',
+      last_error: last?.status === 'error' ? '前回の確認に失敗しました（次回起動時に再試行）' : null,
+      available: last?.status === 'unsupported' && last.version ? { app: String(last.version) } : {} };
+  }
   async function route(path, opts) {
     const u = new URL(path, 'http://local');
     const q = u.searchParams, method = (opts.method || 'GET').toUpperCase();
@@ -141,14 +175,15 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
     const is = (suffix) => p.endsWith(suffix);
 
     if (is('/api/dashboard')) {
-      const all=await judgedItems(), vis=all.filter(it=>!it.hidden), now=new Date();
-      const dayStr=d=>d.toISOString().slice(0,10), today=dayStr(now);
-      const todays=vis.filter(it=>(it.created_at||'').slice(0,10)===today);
-      const days=[...Array(7)].map((_,i)=>{const d=new Date(now-(6-i)*864e5),ds=dayStr(d),di=vis.filter(it=>(it.created_at||'').slice(0,10)===ds);
+      const all=await judgedItems(), vis=all.filter(it=>!it.hidden), now=new Date(nowMs());
+      // v40: 日付は端末の現地日で数える（以前は UTC 日付の文字列比較で、日本時間 0〜9 時の連絡が前日扱い・Slack は created_at 無しで0件扱いだった）
+      const today=localDay(now.getTime());
+      const todays=vis.filter(it=>itemDay(it)===today);
+      const days=[...Array(7)].map((_,i)=>{const ds=localDay(now.getTime()-(6-i)*864e5),di=vis.filter(it=>itemDay(it)===ds);
         return {date:ds,high:di.filter(x=>x.level==='high').length,medium:di.filter(x=>x.level==='medium').length,low:di.filter(x=>x.level==='low').length};});
       const chans={}; for(const it of vis){const key=it.is_dm?'DM: '+(it.sender||it.channel):(it.channel||it.source);
         const c=chans[key]??={name:key,is_dm:!!it.is_dm,source:it.source,category:it.category||'',total:0,unread:0,today:0,high:0,latest:''};
-        c.total++;c.unread+=!it.read;c.today+=(it.created_at||'').slice(0,10)===today;c.high+=it.level==='high';c.latest=c.latest>(it.created_at||'')?c.latest:(it.created_at||'');}
+        c.total++;c.unread+=!it.read;c.today+=itemDay(it)===today;c.high+=it.level==='high';c.latest=c.latest>(it.created_at||'')?c.latest:(it.created_at||'');}
       const profs=await loadProfiles(store), activeId=(await store.get('active_profile'))??(await store.get('state'))?.profileId, prof=profs.find(x=>x.id===activeId)??profs[0];
       return { total:vis.length, unread:vis.filter(x=>!x.read).length, high:vis.filter(x=>x.level==='high').length, mentions:vis.filter(x=>x.is_mention).length, dms:vis.filter(x=>x.is_dm).length, recent:vis.slice(0,20), by_source:Object.fromEntries(SOURCES.map(src=>{const l=vis.filter(x=>(x.sources??[x.source]).includes(src));return [src,{total:l.length,unread:l.filter(x=>!x.read).length,high:l.filter(x=>x.level==='high').length}];})), now:now.toISOString(), extras:{}, setup_done:false,
         digest: await (async () => { const cfg = digestConfig(defaultSettings(await store.get('settings')));
@@ -163,7 +198,7 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
           return {source:src,total:l.length,unread:l.filter(x=>!x.read).length,high:l.filter(x=>x.level==='high').length,enabled:true,latest:l[0]?.created_at||''};})},
         days, deadlines:vis.filter(x=>x.deadline&&!x.expired).sort((a,b)=>a.deadline.due<b.deadline.due?-1:1).slice(0,20),
         important_unread:vis.filter(x=>!x.read&&x.level==='high'&&!x.expired).slice(0,10),
-        filter:{profile:prof.name,profile_id:prof.id,override:null,effective_profile:prof.name,week_total:vis.length,hidden:all.length-vis.length,hidden_by:Object.fromEntries(['mute','unjoined','focus','classroom'].map(k=>[k,all.filter(x=>x.hidden?.kind===k).length])),rescued:0,demoted:0,rescued_items:[],feedback:0,suggestions:0},
+        filter:{profile:prof.name,profile_id:prof.id,override:null,effective_profile:prof.name,week_total:vis.length,hidden:all.length-vis.length,hidden_by:Object.fromEntries(['mute','unjoined','focus','classroom','excluded'].map(k=>[k,all.filter(x=>x.hidden?.kind===k).length])),rescued:vis.filter(x=>x.rescued).length,demoted:vis.filter(x=>x.demoted).length,rescued_items:[],feedback:0,suggestions:0},
         status: await statusPayload() };
     }
     if (is('/api/items') && method === 'GET') {
@@ -276,8 +311,14 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
       const r = await recordFeedback(store, items, idList(body), body.vote);
       return { ok: true, ...r, suggestions: [] };
     }
-    if (is('/api/update')) return { configured:true, manifest_url:'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/manifest.json', check_minutes:15, versions:{app:APP_VERSION,presets:'-',rules:'-'}, last_check:null, result:'never' };
-    if (is('/api/settings/reset')||is('/api/update/check')||is('/api/suggestions/apply')||is('/api/override')||is('/api/filters/course-blocks'))
+    // v40: 遠隔アップデートの表示を実体に合わせる。以前は「約15分ごとに確認」「最終確認 —」「署名の検証: 鍵なし」と
+    // 固定値を返し、ベータ端末でも安定版の URL を出していた（実際は起動時に毎回、チャンネルの manifest を署名検証して確認している）。
+    if (is('/api/update/check') && method === 'POST') {
+      const u = updatePayload();
+      return { ...u, last_result: 'launch_only', message: '更新の確認と適用はアプリを開いた時に毎回行います。今すぐ確認するにはアプリを開き直してください。' };
+    }
+    if (is('/api/update')) return updatePayload();
+    if (is('/api/settings/reset')||is('/api/suggestions/apply')||is('/api/override')||is('/api/filters/course-blocks'))
       return { ok:true, suggestions:[], added:[] };
     if (is('/api/filters/preview')) { const items=await judgedItems();
       return { levels:{high:items.filter(x=>x.level==='high').length,medium:items.filter(x=>x.level==='medium').length,low:items.filter(x=>x.level==='low').length},
@@ -313,7 +354,8 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
   }
 
   async function handle(path, opts = {}) {
-    try { return await route(path, opts); }
+    // v40: 判定結果はキャッシュを共有するため、画面へは複製を渡す（画面側の書き換えがキャッシュに混ざらないように）
+    try { const r = await route(path, opts); return r && typeof r === 'object' ? structuredClone(r) : r; }
     catch (e) {
       if (e instanceof LocalApiError) return { ok: false, status: e.status, error: e.message };
       // 鍵なし（完全削除後など）・改ざん検出は画面にエラーとして返す。メッセージに鍵や平文は含まれない。

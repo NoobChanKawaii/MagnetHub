@@ -32,7 +32,7 @@ async function runOnce(source, env, opt = { loginWaitMs: 0, redirectWaitMs: 0, r
 }
 
 test('バージョン目印は v10 以降（www 同期済み）', () => {
-  assert.match(APP_VERSION, /login-gate v(1\d|[23][0-9])$/);
+  assert.match(APP_VERSION, /login-gate v(1\d|[234][0-9])$/);
   assert.match(read('../www/src/session.js'), /login-gate v\$\{NUMERIC_VERSION\}`/);
 });
 

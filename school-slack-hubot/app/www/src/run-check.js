@@ -2,7 +2,7 @@
 // 実取得は注入式 fetchers[source](ctx) → 生データ配列 | {loginRequired:true}。
 // 認証情報はここに来ない（ログイン状態は WebView の Cookie 領域等、取得層の中だけ）。
 import { createCollector } from './collectors.js';
-import { runCollection } from './pipeline.js';
+import { runCollection, judgeOptFromSettings } from './pipeline.js';
 import { SOURCES } from './core/hub.js';
 import { loadLearning, learnedWeights } from './learning.js';
 import { digestDue, buildDigestEntry } from './morning-digest.js';
@@ -71,8 +71,11 @@ export function createRunCheck({ store, fetchers = {}, opt = {} }) {
       }
       const settings = (await store.get('settings').catch(() => null)) ?? {};
       const learningOpt = { enabled: true, step: 5, cap: 20, ...(settings.learning ?? {}) };
-      const learned = learnedWeights(await loadLearning(store), learningOpt);
-      const r = await runCollection(collectors, store, { ...opt, nowIso, learned, learningCap: learningOpt.cap });
+      const learning = await loadLearning(store);
+      const learned = learnedWeights(learning, learningOpt);
+      // v40: 設定（閾値・ルール・優先度・除外・名前・コース）と「要る/要らない」も通知判定に渡す（画面と同じ判定）
+      const judgeOpt = judgeOptFromSettings(settings, { learned, learningCap: learningOpt.cap, votes: learningOpt.enabled === false ? {} : learning.votes });
+      const r = await runCollection(collectors, store, { ...opt, nowIso, learned, learningCap: learningOpt.cap, judgeOpt });
       const status = { ...r.status, ...missing };
       if (unavailable.length) {
         const st = (await store.get('state')) ?? {};

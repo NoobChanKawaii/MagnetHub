@@ -89,7 +89,7 @@ kbd {
 .main { min-width: 0; display: flex; flex-direction: column; }
 .top {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 12px;
-  padding: 10px 24px; background: rgba(13,18,34,.55); backdrop-filter: blur(18px) saturate(160%); -webkit-backdrop-filter: blur(18px) saturate(160%);
+  padding: 10px 24px; background: rgba(13,18,34,.55); backdrop-filter: blur(10px) saturate(140%); -webkit-backdrop-filter: blur(10px) saturate(140%);
   border-bottom: 1px solid var(--line);
 }
 .gsearch {
@@ -436,8 +436,8 @@ body {
   min-height: 100vh;
 }
 .card, .nav, .drawer-panel, .modal-panel, .toast, .tooltip, .bell-panel, .savebar {
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
 }
 .card {
   background: linear-gradient(155deg, rgba(255,255,255,.09), rgba(255,255,255,.04));
@@ -477,7 +477,7 @@ a.kpi:hover { transform: translateY(-2px); background: linear-gradient(155deg, r
 .kpi .v { letter-spacing: -.01em; }
 .row { transition: background .15s; }
 .row:hover, .row.cursor { background: rgba(255,255,255,.06); }
-.listbar { background: rgba(16,22,40,.55); backdrop-filter: blur(16px) saturate(160%); -webkit-backdrop-filter: blur(16px) saturate(160%); }
+.listbar { background: rgba(16,22,40,.55); backdrop-filter: blur(10px) saturate(140%); -webkit-backdrop-filter: blur(10px) saturate(140%); }
 .drawer-backdrop { background: rgba(4,8,20,.45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .drawer-panel { background: linear-gradient(200deg, rgba(30,38,64,.82), rgba(16,22,40,.86)); border-left: 1px solid rgba(255,255,255,.14); }
 .modal-panel { background: linear-gradient(160deg, rgba(34,42,70,.88), rgba(18,24,44,.92)); border: 1px solid rgba(255,255,255,.16); border-radius: 20px; }
@@ -1610,8 +1610,8 @@ body::before { display: none; }
 .card, .kpi, .nav, .top, .drawer-panel, .modal-panel, .toast, .bell-panel, .savebar, .seg {
   background: var(--surface-1);
   background-image: linear-gradient(160deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .015) 55%);
-  -webkit-backdrop-filter: blur(16px) saturate(125%);
-  backdrop-filter: blur(16px) saturate(125%);
+  -webkit-backdrop-filter: blur(10px) saturate(125%);
+  backdrop-filter: blur(10px) saturate(125%);
   border: 1px solid var(--line);
   box-shadow: var(--glass-shadow);
 }
@@ -1872,7 +1872,7 @@ a.src-stat:hover { text-decoration: none; transform: translateY(-2px); border-co
   --glass-bg-strong: rgba(14, 34, 27, .66);
   --glass-edge: rgba(225, 250, 238, .28);
   --glass-edge-dim: rgba(225, 250, 238, .14);
-  --glass-blur: blur(22px) saturate(165%) brightness(1.06);
+  --glass-blur: blur(12px) saturate(140%) brightness(1.04); /* v40軽量化: 22px→12px */
   --glass-shadow-lg: 0 2px 6px rgba(2,12,8,.18), 0 18px 44px rgba(2,12,8,.32), 0 42px 90px rgba(2,12,8,.28),
     inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.06),
     inset 1px 0 0 rgba(255,255,255,.08), inset -1px 0 0 rgba(255,255,255,.05);
@@ -2651,6 +2651,34 @@ html.paused .bg-video { transition: none !important; }
 .bg-dim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.6s ease; }
 .bg-dim.on { opacity: 1; transition: opacity 1s ease; }
 .forest-bg.bg-cut .bg-video { transition: none !important; }
-.bg-video.on { animation: bg-slow-zoom 180s ease-in-out infinite alternate; }
+/* v40: ゆっくりズームは映像2枚と補間レイヤーで共通の位相（has-video が付いた時に一斉に始まる）。
+   以前は .on のたびに頭から始まり、自己ループのクロスフェードで新旧のズームがずれ、外れた側は等倍へ飛んでいた */
+.forest-bg.has-video .bg-video, .forest-bg.has-video .bg-interp { animation: bg-slow-zoom 180s ease-in-out infinite alternate; }
+/* v40（作り直し）: 補間レイヤー（映像の上・暗転膜の下）。前後の絵を重ねる動きは上の canvas の不透明度だけ（合成側） */
+.bg-interp { position: absolute; inset: 0; opacity: 0; transition: opacity .6s ease; pointer-events: none; }
+.bg-interp.on { opacity: 1; }
+.bg-interp.void { visibility: hidden; transition: none; }
+.bg-interp canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+html.paused .bg-interp, .forest-bg.bg-cut .bg-interp { transition: none !important; }
 @keyframes bg-slow-zoom { from { transform: scale(1.02) translate3d(0, 0, 0); } to { transform: scale(1.1) translate3d(-0.8%, -0.6%, 0); } }
-@media (prefers-reduced-motion: reduce) { .bg-video.on { animation: none; } .bg-dim, .bg-dim.on { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .forest-bg.has-video .bg-video, .forest-bg.has-video .bg-interp { animation: none; } .bg-dim, .bg-dim.on { transition: none; } }
+
+/* v40 軽量化: 映像再生中は霧・写真ドリフト等の常時アニメを止める（再描画を映像+ガラスだけに） */
+.forest-bg.has-video .fog, .forest-bg.has-video .forest-light, .forest-bg.has-video .forest-photo { animation: none !important; }
+.forest-bg.has-video .fog { display: none; }
+/* 長い一覧の画面外行は描画を省略 */
+.row { content-visibility: auto; contain-intrinsic-size: auto 76px; }
+/* v40 読み込み画面（splash）。初期表示はindex.htmlのインラインstyle、ここは消える動き */
+#mh-splash { transition: opacity .45s ease; }
+#mh-splash.done { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { #mh-splash .mh-splash-bar i { animation: none !important; } }
+/* v40（作り直し）: 以前は映像中は常にガラスのぼかしを消していた（ソフト描画の headless 計測が根拠・明るいテーマでも
+   濃い緑の面になり文字が読みにくかった）。今は bg-player.js が表示fpsを実測し、続けて落ちた時だけ段階的に付ける。
+   mh-lite: 大きなガラス面のぼかし半径を半分に／mh-lite2: ぼかしを止め、面の濃さで読みやすさを保つ（明暗両テーマ） */
+html.mh-lite { --glass-blur: blur(6px) saturate(140%); }
+html.mh-lite .app .card, html.mh-lite .app .kpi, html.mh-lite .app .nav, html.mh-lite .app .top, html.mh-lite .app .listbar {
+  -webkit-backdrop-filter: blur(6px) saturate(140%) !important; backdrop-filter: blur(6px) saturate(140%) !important;
+}
+html.mh-lite2 .app { --glass-bg: rgba(13, 32, 26, .8); --glass-bg-strong: rgba(11, 28, 23, .88); }
+html.mh-lite2 .app * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+@media (prefers-color-scheme: light) { html.mh-lite2 .app { --glass-bg: rgba(248, 253, 249, .86); --glass-bg-strong: rgba(246, 251, 247, .92); } }

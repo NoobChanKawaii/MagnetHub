@@ -25,7 +25,7 @@ const PHOTO = [
 ];
 
 test('バージョン目印は v17（src と www の両方）', () => {
-  assert.equal(APP_VERSION, '2026-12-11 login-gate v39');
+  assert.equal(APP_VERSION, '2026-12-11 login-gate v40');
   assert.match(read('../www/src/session.js'), /login-gate v\$\{NUMERIC_VERSION\}`/);
 });
 

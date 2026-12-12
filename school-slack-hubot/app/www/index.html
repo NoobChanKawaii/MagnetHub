@@ -9,8 +9,26 @@
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="./app.css">
 <link rel="preload" as="image" href="./nature-1.jpg">
+<style>
+#mh-splash{position:fixed;inset:0;z-index:400;display:grid;place-items:center;background:linear-gradient(160deg,#071a15,#0a2a26 55%,#0d352c);color:#e8f6f0;font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;animation:mh-splash-failsafe .6s ease 14s forwards}
+@keyframes mh-splash-failsafe{to{opacity:0;visibility:hidden;pointer-events:none}}
+.mh-splash-in{display:grid;justify-items:center;gap:18px}
+.mh-splash-in svg{width:84px;height:84px;filter:drop-shadow(0 18px 40px rgba(0,0,0,.45))}
+.mh-splash-name{font-size:30px;font-weight:700;letter-spacing:.02em}.mh-splash-name b{color:#2dd4bf}
+.mh-splash-bar{position:relative;width:200px;height:4px;border-radius:99px;background:rgba(232,246,240,.18);overflow:hidden}
+.mh-splash-bar b{position:absolute;inset:0;border-radius:99px;background:#2dd4bf;transform-origin:0 50%;transform:scaleX(.06);transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+.mh-splash-bar i{position:absolute;top:0;bottom:0;left:0;width:35%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.6),transparent);animation:mh-splash-slide 1.3s linear infinite}
+@keyframes mh-splash-slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
+.mh-splash-sub{font-size:13px;opacity:.75;min-height:1.5em}
+</style>
 </head>
 <body>
+<div id="mh-splash" role="status" aria-label="読み込み中"><div class="mh-splash-in">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5.5" fill="#0a2a26"/><path d="M5.5 18.5v-11l6.5 6 6.5-6v11" fill="none" stroke="#e8f6f0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="5.2" r="1.5" fill="#2dd4bf"/></svg>
+<div class="mh-splash-name">Magnet<b>Hub</b></div>
+<div class="mh-splash-bar" role="progressbar" aria-label="読み込みの進み具合" aria-valuemin="0" aria-valuemax="100" aria-valuenow="6"><b></b><i></i></div>
+<div class="mh-splash-sub" id="mh-splash-sub">読み込み中…</div>
+</div></div>
 <div class="forest-bg" aria-hidden="true">
   <div class="forest-photo"></div>
   <div class="fog fog-1"></div>

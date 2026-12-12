@@ -27,10 +27,21 @@
     if (!st) return "背景映像は使えません";
     if (st.kind === "video" && st.current) {
       return "<span>再生中: <b>" + h(st.current.title) + "</b>（" + h(st.current.q) + "p" + (st.current.note ? "・" + h(st.current.note) : "") + "）</span>" +
+        "<span>" + h(bgFpsText(st)) + "</span>" +
         '<span class="muted">映像: ' + h(st.current.source || "Mixkit") + ' — <a href="' + h(st.current.page) + '" target="_blank" rel="noopener noreferrer">元ページ</a></span>';
     }
     if (st.kind === "loading") return "<span>映像を読み込み中…（" + h(st.count) + " 本から選びます）</span>";
     return "<span>写真を表示中" + h(BG_REASON[st.reason] || "") + "</span>";
+  }
+  // v40: 表示fps（rAF の実測）と素材fpsを分けて出す。補間は前後の絵を重ねるだけで、新しい絵は増えない（真の60fpsではない）
+  function bgFpsText(st) {
+    const a = [st.fps ? "表示 " + st.fps + "fps（実測）" : "表示fpsを計測中"];
+    a.push(st.srcFps ? "素材 " + st.srcFps + "fps×" + st.rate + "倍速＝新しい絵は毎秒" + st.newFps + "枚" : "素材のfpsを計測中");
+    if (st.blend) a.push("その間を前後の絵の重ね合わせで補間（真の60fps映像ではありません）");
+    else if (st.level >= 3) a.push("負荷が高いため補間を止め、素材のまま表示");
+    else if (!st.canBlend) a.push("この環境では補間できないため素材のまま表示");
+    if (st.lite) a.push(st.lite >= 2 ? "負荷軽減のためガラスのぼかしを停止中" : "負荷軽減のためガラスのぼかしを弱めています");
+    return a.join("・");
   }
   function bgCardHtml() {
     const B = window.MHBg, C = window.MHBgCore;
@@ -44,7 +55,7 @@
       '<label class="field"><span>切り替え間隔</span><select id="bg-interval">' + C.INTERVALS.map((m) => opt(m, m + "分", st.interval)).join("") + "</select></label></div>" +
       '<div class="bg-now small" id="bg-now">' + bgStatusHtml(B.status()) + "</div>" +
       '<div class="btn-flex"><button class="btn" id="bg-next" type="button">次の映像へ</button></div>' +
-      '<p class="note small">映像はMixkit（自然の景色だけ）から取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。4K・1080は1本あたり数十MB以上と重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
+      '<p class="note small">映像はMixkit（自然の景色だけ）から取得します。素材の多くは24〜30fpsです。新しい絵が毎秒20枚を下回らない速さで再生し、その間を前後の絵の重ね合わせで補間して画面の書き換え（表示fps）を60前後に保ちます。新しい絵そのものは増えないため真の60fps映像ではありません（表示fpsと素材fpsは実測値を表示）。50/60fpsと実測できた映像は優先して流し、重い時は描画解像度→ガラスのぼかし→補間の順に自動で軽くします。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。4K・1080は1本あたり数十MB以上と重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
       "</div></section>";
   }
   let bgUnsub = null;
@@ -768,22 +779,25 @@
   };
 
   // ---------- 新着 ----------
+  // v40: 「重要」を先頭に（「すべて」と入れ替え）。件数・選択状態・キーボード操作は配列順に従う
   const QUICK = [
-    ["all", "すべて", {}],
-    ["unread", "未読", { unread_only: "1" }],
     ["high", "重要", { level: "high" }],
+    ["unread", "未読", { unread_only: "1" }],
+    ["all", "すべて", {}],
     ["mention", "メンション", { mentions_only: "1" }],
     ["dm", "DM", { dm_only: "1" }],
     ["deadline", "締切あり", { has_deadline: "1" }],
     ["starred", "スター", { starred_only: "1" }],
   ];
+  let tabFocus = null; // キーボードでタブを移った時、描き直し後もそのタブにフォーカスを戻す
   routes.inbox = async (params) => {
     const f = params.get("f") || "unread";
     const src = SOURCE_KEYS.includes(params.get("source")) ? params.get("source") : "";
     const sort = params.get("sort") || "new";
     const page = Math.max(0, +(params.get("page") || 0));
     const size = 50;
-    const base = Object.assign({}, (QUICK.find((x) => x[0] === f) || QUICK[0])[2]);
+    // 不明な f は「すべて」扱い（先頭＝重要に化けて件数が減ったように見えないように）
+    const base = Object.assign({}, (QUICK.find((x) => x[0] === f) || QUICK.find((x) => x[0] === "all"))[2]);
     const q = new URLSearchParams(Object.assign({}, base, src ? { source: src } : {}, { sort, limit: size, offset: page * size }));
     const [r, counts, srcCounts] = await Promise.all([
       api("./api/items?" + q),
@@ -794,7 +808,7 @@
       '<div class="page-head"><div><h1>新着</h1><p>Slack・Gmail・N Lobby の3つの連絡網をまとめて表示。開くと既読になります。</p></div>' +
       '<div class="actions"><button class="btn primary" id="read-all">' + ICON.check + '一括既読（未読を全部消す）</button></div></div>' +
       '<div class="seg" id="quick" role="tablist" aria-label="絞り込み">' +
-      QUICK.map((x, i) => '<button role="tab" data-f="' + x[0] + '" class="' + (x[0] === f ? "on" : "") + '" aria-selected="' + (x[0] === f) + '">' + x[1] + '<em class="count">' + counts[i] + "</em></button>").join("") +
+      QUICK.map((x, i) => '<button role="tab" data-f="' + x[0] + '" class="' + (x[0] === f ? "on" : "") + '" aria-selected="' + (x[0] === f) + '" tabindex="' + (x[0] === f ? 0 : -1) + '">' + x[1] + '<em class="count">' + counts[i] + "</em></button>").join("") +
       "</div>" +
       '<div class="seg src-tabs" id="src-tabs" role="tablist" aria-label="連絡網で絞り込み">' +
       [["", "すべての連絡網"], ...SOURCE_KEYS.map((x) => [x, SOURCE[x]])].map(([x, label], i) =>
@@ -810,6 +824,7 @@
     $("#quick").style.marginBottom = "8px";
     $("#src-tabs").style.marginBottom = "12px";
     $("#sort").value = sort;
+    if (tabFocus) { const tb = $(tabFocus + " button.on"); if (tb) tb.focus(); tabFocus = null; }
     list.sel.clear();
     list.cursor = 0;
     renderList($("#list-root"), r.items, []);
@@ -817,6 +832,13 @@
     bindToolbar(view);
     const nav = (o) => go("inbox", new URLSearchParams(Object.assign({ f, sort, page }, src ? { source: src } : {}, o)));
     $$("#quick button").forEach((b) => b.addEventListener("click", () => nav({ f: b.dataset.f, page: 0 })));
+    // v40: タブ列は ← → / Home / End で移動（role="tablist" の操作に合わせる）
+    ["#quick", "#src-tabs"].forEach((sel) => $(sel).addEventListener("keydown", (e) => {
+      const tabs = $$(sel + " button"), i = tabs.indexOf(document.activeElement);
+      const j = i < 0 ? -1 : e.key === "ArrowRight" ? (i + 1) % tabs.length : e.key === "ArrowLeft" ? (i - 1 + tabs.length) % tabs.length : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -1;
+      if (j < 0) return;
+      e.preventDefault(); tabFocus = sel; tabs[j].focus(); tabs[j].click();
+    }));
     $$("#src-tabs button").forEach((b) => b.addEventListener("click", () => {
       const o = { f, sort, page: 0 };
       if (b.dataset.src) o.source = b.dataset.src;
@@ -844,7 +866,7 @@
 
   // ---------- 設定 ----------
   routes.settings = async () => {
-    const r = await api("./api/settings");
+    const [r, updI] = await Promise.all([api("./api/settings"), api("./api/update").catch(() => null)]);
     let saved = JSON.stringify(r.settings);
     const draft = JSON.parse(saved);
     const facets = (await api("./api/items?limit=1&include_excluded=1")).facets;
@@ -902,7 +924,7 @@
         "</div></section>" +
         // 重要度判定（判定APIは廃止。端末内のみ）
         '<section class="card" id="s-judge"><div class="card-h"><h2>重要度判定</h2><span class="muted small">端末内ルール＋ローカルAI</span></div><div class="card-b">' +
-        '<p class="note small">重要度はこの端末の中だけで判定します（フィルターのルール＋ローカルAI）。本文・個人情報を外部のAPIへ送ることはありません。期限・提出・個人宛てなど行動が要る根拠がない連絡は「高」にしません。</p>' +
+        '<p class="note small">重要度はこの端末の中だけで判定します（フィルターのルール＋ローカルAI）。本文・個人情報を外部のAPIへ送ることはありません。期限・提出・個人宛てなど行動が要る根拠がない連絡は「高」にしません。v40 からは送信者の区分（教職員・メンター・TA・自動配信）、宛先（自分宛て／一斉メンション／DM）、行動要求の強さ（必須／任意参加・募集／宣伝）、締切の種類と近さ（提出・手続き・面談・授業は上げ、任意の応募締切やイベント開催日は上げない）、同じ内容の一斉配信、新しさ・既読も見ます。任意参加・宣伝・一斉同報のイベントは原則「重要」にしません。理由は各連絡の「判定の内訳」に出ます。「要る／要らない」を押した連絡はその判定を最優先します。</p>' +
         "</div></section>" +
         // データ元
         (legacy ? '<section class="card" id="s-src"><div class="card-h"><h2>データ元</h2></div><div class="card-b">' +
@@ -943,9 +965,13 @@
           '<div class="btn-flex"><label class="check"><input type="radio" name="upd-channel" value="stable"' + (updChannel() === "stable" ? " checked" : "") + '>安定版</label>' +
           '<label class="check"><input type="radio" name="upd-channel" value="beta"' + (updChannel() === "beta" ? " checked" : "") + '>ベータ版（試行用）</label></div>' +
           '<p class="note small">ベータ版は試行中の版で、不安定な場合があります（案内された人だけ選んでください）。切り替えは次回起動時の更新確認から有効です。ベータ版から安定版に戻しても版は下がらず、安定版が追いつくまで今の版のまま使います。</p></div>') +
-        '<label class="field"><span>更新元URL（マニフェスト。https:// のみ。空なら確認しない）</span><input type="text" data-path="update.manifest_url" value="' + h(s.update.manifest_url) + '" placeholder="配布元から案内された https://…/manifest.json"></label>' +
-        '<div class="form-grid"><label class="check"><input type="checkbox" data-path="update.auto_apply" ' + (s.update.auto_apply ? "checked" : "") + ">更新があれば自動で適用する</label>" +
-        '<label class="field"><span>確認の間隔（分）</span><input type="number" data-path="update.check_minutes" min="5" max="1440" value="' + s.update.check_minutes + '"></label></div>' +
+        (legacy
+          ? '<label class="field"><span>更新元URL（マニフェスト。https:// のみ。空なら確認しない）</span><input type="text" data-path="update.manifest_url" value="' + h(s.update.manifest_url) + '" placeholder="配布元から案内された https://…/manifest.json"></label>' +
+            '<div class="form-grid"><label class="check"><input type="checkbox" data-path="update.auto_apply" ' + (s.update.auto_apply ? "checked" : "") + ">更新があれば自動で適用する</label>" +
+            '<label class="field"><span>確認の間隔（分）</span><input type="number" data-path="update.check_minutes" min="5" max="1440" value="' + s.update.check_minutes + '"></label></div>'
+          // v40: アプリ版では「更新元URL・間隔」の入力欄は何にも使われていなかった（見かけだけ）。実際の確認先と確認の仕方を表示する
+          : '<div class="field"><span>更新先（このアプリが実際に確認する manifest）</span>' + ((updI && updI.manifest_urls) || []).map((u) => '<code class="mono small">' + h(u) + "</code>").join("<br>") + "</div>" +
+            '<p class="note small">更新の確認はアプリを開くたびに自動で行い、署名と SHA-256 の検証に通った新しい版だけを入れ替えます（前回の確認: ' + h(updI && updI.last_check ? fmtTime(updI.last_check) : "まだありません") + "）。</p>") +
         '<p class="note small">コードの更新は署名検証を通ったものだけ、プリセット・判定ルールはハッシュと形の検証を通ったものだけを適用します。設定・既読などのデータは上書きしません。状態は「監視状態」画面で見られます。</p></div></section>' +
         // 背景（v35 ベータ。端末内 localStorage、即時反映）
         bgCardHtml() +
@@ -1232,7 +1258,7 @@
   // 遠隔アップデートの状態（ナビ下部: 現在バージョン / 最終確認 / 更新あり）
   // ============================================================
   let updInfo = null;
-  const UPD_RESULT = { applied: "更新を適用しました", up_to_date: "最新です", available: "更新があります", error: "確認に失敗", not_configured: "更新元が未設定", never: "まだ確認していません", rolled_back: "途中の更新を元に戻しました" };
+  const UPD_RESULT = { launch_only: "更新の確認はアプリを開いた時に毎回行います（今すぐ確認するにはアプリを開き直してください）", applied: "更新を適用しました", up_to_date: "最新です", available: "更新があります", error: "確認に失敗", not_configured: "更新元が未設定", never: "まだ確認していません", rolled_back: "途中の更新を元に戻しました" };
   async function refreshUpdate() {
     try { updInfo = await api("./api/update"); } catch (e) { return null; }
     let el = $("#nav-update");
@@ -1255,7 +1281,7 @@
   function updateCardHTML(u) {
     const avail = Object.entries(u.available || {});
     const comp = { app: "本体", presets: "プリセット", rules: "判定ルール" };
-    return '<section class="card" id="upd-card"><div class="card-h"><h2>遠隔アップデート</h2><span class="muted small">' + (u.configured && u.check_minutes ? "配布元のマニフェストを約" + u.check_minutes + "分ごとに確認" : "更新元は未設定（確認しません）") + "</span>" +
+    return '<section class="card" id="upd-card"><div class="card-h"><h2>遠隔アップデート</h2><span class="muted small">' + (u.check_on_launch ? "アプリを開くたびに確認（検証済みの新版は自動で入れ替え）" : u.configured && u.check_minutes ? "配布元のマニフェストを約" + u.check_minutes + "分ごとに確認" : "更新元は未設定（確認しません）") + "</span>" +
       '<div class="right"><button class="btn sm" id="upd-check"' + (u.configured ? "" : " disabled") + ">今すぐ確認</button>" +
       (avail.length && !u.auto_apply ? ' <button class="btn sm primary" id="upd-apply">更新を適用</button>' : "") + "</div></div><div class=\"card-b\">" +
       '<div class="status-grid">' +
@@ -1609,7 +1635,9 @@
     const renderLog = () => {
       logEl.innerHTML = conciergeLog.length ? conciergeLog.map((m, i) =>
         '<p class="' + (m.who === "me" ? "cg-me" : "cg-bot") + '">' + h(m.text).replace(/\n/g, "<br>") +
-        (m.proposal && !m.done ? ' <button class="btn sm primary" data-cg-apply="' + i + '">適用する</button> <button class="btn sm" data-cg-dismiss="' + i + '">やめる</button>' : "") + "</p>").join("")
+        (m.proposal && !m.done ? ' <button class="btn sm primary" data-cg-apply="' + i + '">適用する</button> <button class="btn sm" data-cg-dismiss="' + i + '">やめる</button>' : "") +
+        // v40: 確認質問の候補（押すとその言い方で送る）
+        (m.choices && m.choices.length && i === conciergeLog.length - 1 ? '<span class="cg-choices">' + m.choices.map((c) => ' <button class="btn sm" data-cg-choice="' + h(c) + '">' + h(c) + "</button>").join("") + "</span>" : "") + "</p>").join("")
         : '<p class="muted">「同好会の告知は拾って」のようにお願いしてみてください。</p>';
       $$("[data-cg-apply]", logEl).forEach((b) => b.addEventListener("click", async () => {
         const m = conciergeLog[Number(b.dataset.cgApply)];
@@ -1621,6 +1649,7 @@
         } catch (e) { conciergeLog.push({ who: "bot", text: "適用できません: " + e.message }); }
         renderLog();
       }));
+      $$("[data-cg-choice]", logEl).forEach((b) => b.addEventListener("click", () => { $("#cg-input").value = b.dataset.cgChoice; send(); }));
       $$("[data-cg-dismiss]", logEl).forEach((b) => b.addEventListener("click", () => {
         conciergeLog[Number(b.dataset.cgDismiss)].done = true;
         conciergeLog.push({ who: "bot", text: "分かりました。何も変更していません。" });
@@ -1636,12 +1665,13 @@
       renderLog();
       try {
         const r = await post("./api/concierge/chat", { message: text });
-        conciergeLog.push({ who: "bot", text: r.reply, proposal: r.proposal || null });
+        conciergeLog.push({ who: "bot", text: r.reply, proposal: r.proposal || null, choices: r.choices || null });
       } catch (e) { conciergeLog.push({ who: "bot", text: "うまく処理できません: " + e.message }); }
       renderLog();
     };
     $("#cg-send").addEventListener("click", send);
-    $("#cg-input").addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+    // v40: 日本語入力の変換確定の Enter で送らない（以前は変換途中の文が送られていた）
+    $("#cg-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) send(); });
     renderLog();
   };
 
@@ -1809,8 +1839,23 @@
 
   // ---------- 起動 ----------
   loadCfg();
+  const hideSplash = () => { const sp = document.getElementById("mh-splash"); if (sp && !sp.classList.contains("done")) { sp.classList.add("done"); setTimeout(() => sp.remove(), 600); } };
+  window.__mhHideSplash = hideSplash;
+  // v40: 読み込み画面の進み具合（アプリ版は boot-web.js の段階の続き。Web版はここから）
+  const splashStep = window.__mhSplashStep || ((p, t) => {
+    const sp = document.getElementById("mh-splash"), bar = sp && sp.querySelector(".mh-splash-bar"), sub = document.getElementById("mh-splash-sub");
+    if (!bar || sp.classList.contains("done") || p < (Number(bar.getAttribute("aria-valuenow")) || 0)) return;
+    bar.setAttribute("aria-valuenow", String(p)); bar.querySelector("b").style.transform = "scaleX(" + Math.max(0.06, p / 100) + ")";
+    if (sub && t) sub.textContent = t;
+  });
+  splashStep(85, "連絡を整理しています…");
   refreshChrome().then(() => api("./api/items?limit=1&sort=new").then((r) => { if (r.items[0]) knownLatest = r.items[0].created_at; }).catch(() => {}));
-  onRoute();
+  // v40: 最初の画面を描き終えてから消す（以前は onRoute の開始直後＝描画前に消え、空の画面が一瞬見えていた）。
+  // 5秒を超えたら待たずに消す（読み込み中の骨組み表示へ）
+  Promise.race([onRoute().catch(() => {}), new Promise((r) => setTimeout(r, 5000))]).then(() => {
+    splashStep(100, "準備ができました");
+    requestAnimationFrame(() => requestAnimationFrame(hideSplash));
+  });
   setInterval(poll, 30000);
 })();
 
