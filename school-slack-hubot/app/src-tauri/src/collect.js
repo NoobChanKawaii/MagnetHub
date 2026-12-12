@@ -332,7 +332,8 @@
     as.forEach(function (a) {
       var href = a.getAttribute('href') || '';
       var title = String(a.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!NOTICE_RE.test(href) || title.length <= 3 || EXCLUDE_RE.test(href) || EXCLUDE_RE.test(title)) return;
+      if (!NOTICE_RE.test(href) || title.length <= 3 || EXCLUDE_RE.test(href) || /規約|ヘルプ|よくある質問|ログイン|ログアウト/.test(title)) return;
+      if (isJunkTitle(title) || /\/news\/?$/.test(href) || /auth|login|signin/i.test(href)) return; // ナビ（お知らせ一覧・ログイン等）は連絡ではない
       var abs = a.href && /^https:/.test(a.href) ? a.href : (/^\//.test(href) ? origin + href : href);
       if (!/^https:\/\/[a-z0-9.-]*nnn\.ed\.jp\//.test(abs)) return;
       abs = abs.replace(/#.*$/, ''); // ページ内アンカー違いで同じお知らせが別IDにならないように
@@ -415,6 +416,77 @@
     };
   }
 
+
+  /** ナビ・バッジ等のゴミ題名（連絡ではない）。実機で「ログインする」「99+お知らせ」が新着に並んだ。 */
+  function isJunkTitle(title) {
+    var t = String(title || '').replace(/\s+/g, ' ').trim();
+    return !t || /^(ログインする|ログイン|ログアウト|お知らせ|お知らせ一覧|ホーム|トップ|戻る|メニュー|マイページ)$/.test(t)
+      || /^\d+\+?\s*お知らせ$/.test(t) || /^お知らせ\s*\d+\+?$/.test(t);
+  }
+  function textLines(el) {
+    var raw = '';
+    try { raw = String((el && (el.innerText || el.textContent)) || ''); } catch (e) { raw = ''; }
+    return raw.split(/\n+/).map(function (x) { return x.replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+  }
+  var DATE_LINE = /^(20\d{2})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})日?(\s*\d{1,2}:\d{2})?$/;
+  /** 一覧DOMから実お知らせだけ: /news/<id> リンク。題名は行の中で一番長いもの（日付・バッジ行を除く）。 */
+  function nlobbyNewsList(doc, origin) {
+    var out = [], seen = {};
+    Array.prototype.slice.call(doc.querySelectorAll('a[href]') || []).forEach(function (a) {
+      var href = a.getAttribute('href') || '';
+      var m = /\/news\/([A-Za-z0-9_-]+)\/?(?:[?#].*)?$/.exec(href);
+      if (!m || seen[m[1]]) return;
+      var lines = textLines(a).filter(function (l) { return !DATE_LINE.test(l) && !/^(未読|既読|NEW|new)$/.test(l); });
+      var title = lines.slice().sort(function (x, y) { return y.length - x.length; })[0] || '';
+      title = title.replace(/^(20\d{2})[\/\-.年]\d{1,2}[\/\-.月]\d{1,2}日?\s*/, '').trim();
+      if (title.length <= 3 || isJunkTitle(title) || EXCLUDE_RE.test(title)) return;
+      var near = '';
+      try { near = a.parentElement ? a.parentElement.textContent : ''; } catch (e) { near = ''; }
+      seen[m[1]] = 1;
+      var rest = lines.filter(function (l) { return l !== title && l.length > 3; });
+      out.push({ id: origin + '/news/' + m[1], title: title.slice(0, 300), url: origin + '/news/' + m[1],
+        body: rest.join('\n').slice(0, 2000) || undefined,
+        created_at: dateIn(near) || dateIn(String(a.textContent || '')), kind: 'nlobby_notice' });
+    });
+    return out;
+  }
+  /** 詳細DOMから本文: main/article の行からナビ・定型を除く。題名行は本文に入れない。 */
+  function nlobbyDetail(doc, title) {
+    var root = null;
+    try { root = doc.querySelector('main, article, [role="main"]') || doc.body; } catch (e) { root = doc.body; }
+    if (!root) return { body: '' };
+    var clone = root;
+    try {
+      if (root.cloneNode) {
+        clone = root.cloneNode(true);
+        Array.prototype.slice.call(clone.querySelectorAll('nav, header, footer, aside, button, script, style, form') || [])
+          .forEach(function (el) { try { el.remove(); } catch (e) { /* 無視 */ } });
+      }
+    } catch (e) { clone = root; }
+    var lines = textLines(clone), date, sender = '', body = [];
+    lines.forEach(function (l) {
+      if (isJunkTitle(l) || /^(お知らせ一覧へ|一覧へ戻る|戻る|ホーム|マイページ|ログアウト|ログインする)$/.test(l)) return;
+      if (title && l === title) return;
+      var dm = DATE_LINE.exec(l);
+      if (dm && !date) { date = dateIn(l); return; }
+      var sm = /^(?:発信|送信者|差出人|カテゴリ|区分)[:：]\s*(.+)$/.exec(l);
+      if (sm && !sender) { sender = sm[1].trim().slice(0, 120); return; }
+      body.push(l);
+    });
+    return { body: body.join('\n').slice(0, 8000), created_at: date, sender: sender || undefined };
+  }
+  var JOB_KEY = 'mh_nlobby_job';
+  function jobLoad(env) {
+    try { var j = JSON.parse(env.sessionStorage.getItem(JOB_KEY) || 'null'); return j && j.items ? j : null; } catch (e) { return null; }
+  }
+  function jobSave(env, job) { try { env.sessionStorage.setItem(JOB_KEY, JSON.stringify(job)); } catch (e) { /* 無視 */ } }
+  function jobClear(env) { try { env.sessionStorage.removeItem(JOB_KEY); } catch (e) { /* 無視 */ } }
+  async function waitFor(fn, waitMs) {
+    var t0 = Date.now(), v = fn();
+    while (!v && Date.now() - t0 < waitMs) { await sleep(500); v = fn(); }
+    return v;
+  }
+
   /**
    * N Lobby: 描画完了を sleep で待たない。①表示中 DOM を即抽出 ②空なら同一オリジンの一覧ページを fetch して
    * HTML から即抽出（非表示窓でも進む）③それでも空なら DOM 変化/tick で短く待つ。何も無ければ空で返す（時間切れにしない）。
@@ -429,7 +501,65 @@
       if (sso === 'redirect') return { ssoRedirect: true };
       if (sso !== 'in') return { loginRequired: true };
     }
-    var items = nlobbyExtract(doc, origin);
+    // 中身を取る本経路: /news 一覧（描画待ち）→ 詳細を順に開いて本文取得。
+    // Next.js のクライアント描画なので、ホームDOMや一覧HTMLのfetchでは題名すら取れない（実機で確認）。
+    var path = String((env.location && env.location.pathname) || '/');
+    var canNav = env.location && typeof env.location.replace === 'function' && env.sessionStorage;
+    if (canNav && opt.news !== false) {
+      var job = jobLoad(env);
+      if (job && Date.now() - (job.started || 0) > 150000) { jobClear(env); job = null; }
+      var detailM = /^\/news\/([A-Za-z0-9_-]+)\/?$/.exec(path);
+      if (job && detailM) {
+        var cur = job.items[job.idx];
+        if (cur && cur.url === origin + '/news/' + detailM[1]) {
+          var det = await waitFor(function () {
+            var d = nlobbyDetail(doc, cur.title);
+            return d.body.length >= 20 ? d : null;
+          }, opt.detailWaitMs != null ? opt.detailWaitMs : 6000) || nlobbyDetail(doc, cur.title);
+          if (det.body) cur.body = det.body;
+          if (det.created_at && !cur.created_at) cur.created_at = det.created_at;
+          if (det.sender && !cur.sender) cur.sender = det.sender;
+          job.idx++;
+        }
+        var next = job.items[job.idx];
+        if (next && job.idx < (opt.detailCap != null ? opt.detailCap : 12) && Date.now() - job.started < 70000) {
+          jobSave(env, job);
+          env.location.replace(next.url);
+          return { ssoRedirect: true };
+        }
+        jobClear(env);
+        if (job.items.length) return { items: job.items.slice(0, 100) };
+      }
+      if (!/^\/news\/?$/.test(path)) {
+        env.location.replace(origin + '/news');
+        return { ssoRedirect: true };
+      }
+      var list = await waitFor(function () {
+        var l = nlobbyNewsList(doc, origin);
+        return l.length ? l : null;
+      }, opt.listWaitMs != null ? opt.listWaitMs : 20000) || [];
+      // 無限スクロール分を少しだけ追加で拾う
+      for (var sc = 0; sc < 3 && list.length && list.length < 60; sc++) {
+        try { if (env.scrollTo) env.scrollTo(0, 1e9); } catch (e) { break; }
+        await sleep(opt.scrollMs != null ? opt.scrollMs : 800);
+        var more = nlobbyNewsList(doc, origin), ids = {};
+        list.forEach(function (it) { ids[it.id] = 1; });
+        var added = 0;
+        more.forEach(function (it) { if (!ids[it.id]) { list.push(it); added++; } });
+        if (!added) break;
+      }
+      if (list.length) {
+        var cap = opt.detailCap != null ? opt.detailCap : 12;
+        if (cap > 0) {
+          jobSave(env, { started: Date.now(), items: list, idx: 0 });
+          env.location.replace(list[0].url);
+          return { ssoRedirect: true };
+        }
+        return { items: list.slice(0, 100) };
+      }
+      // 一覧が空のままなら従来経路へ（失敗は nlobby-empty で見える化）
+    }
+    var items = nlobbyExtract(doc, origin).filter(function (it) { return !isJunkTitle(it.title); });
     var seen = {};
     items.forEach(function (it) { seen[it.id] = 1; });
     // ホームで1件拾えても終わらない: お知らせ一覧らしいリンク＋推測パスを辿って統合する
@@ -460,7 +590,7 @@
         if (/N Lobby ログイン|高校メールアドレスのみ利用できます/.test(html)) return { loginRequired: true };
         var parsed = null;
         if (env.DOMParser) { try { parsed = new env.DOMParser().parseFromString(html, 'text/html'); } catch (e) { parsed = null; } }
-        nlobbyExtract(parsed || htmlShim(html), origin).forEach(function (it) {
+        nlobbyExtract(parsed || htmlShim(html), origin).filter(function (it) { return !isJunkTitle(it.title); }).forEach(function (it) {
           if (!seen[it.id]) { seen[it.id] = 1; items.push(it); fetchedNew = true; }
         });
       }
@@ -477,7 +607,7 @@
           await new Promise(function (res) { wake = res; sleep(500).then(res); });
           wake = null;
           if (isLoginText(doc)) return { loginRequired: true };
-          items = nlobbyExtract(doc, origin);
+          items = nlobbyExtract(doc, origin).filter(function (it) { return !isJunkTitle(it.title); });
         }
       } finally { if (mo) mo.disconnect(); }
     }
@@ -552,7 +682,7 @@
     }
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, parseGmailAtom: parseGmailAtom, htmlShim: htmlShim, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, isLoginText: isLoginText, googleLoginButton: googleLoginButton, tryNlobbySso: tryNlobbySso, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { run: run, gmail: gmail, parseGmailAtom: parseGmailAtom, htmlShim: htmlShim, slack: slack, slackTeam: slackTeam, nlobby: nlobby, nlobbyExtract: nlobbyExtract, nlobbyNewsList: nlobbyNewsList, nlobbyDetail: nlobbyDetail, isJunkTitle: isJunkTitle, isLoginText: isLoginText, googleLoginButton: googleLoginButton, tryNlobbySso: tryNlobbySso, isLoginPage: isLoginPage, detailOf: detailOf, sleep: sleep, tick: tick, within: within, SLACK_READ_ONLY: SLACK_READ_ONLY }; return; }
   if (window.top !== window) return;
   // Rust 側が毎秒 eval で呼ぶ（非表示窓でタイマーが止まっても待ちを進める）。待ち解除以外の作用なし
   try { Object.defineProperty(window, '__mhTick', { value: tick, configurable: false, writable: false }); } catch (e) { /* 無視 */ }

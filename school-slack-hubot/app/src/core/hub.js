@@ -160,10 +160,11 @@ export function canonicalId(it) {
 
 /** 正規化後の件名・本文・送信者・日時が完全一致するかのキー。中身が無ければ null（統合しない）。 */
 export function exactKey(it) {
-  const t = flat(it?.title), b = flat(it?.body), ts = Number(it?.ts) || 0;
-  // 日時が分からない項目（N Lobby のリンクだけ等）は「完全一致」と言い切れないので統合しない
-  if ((!t && !b) || ts <= 0) return null;
-  return JSON.stringify([t, b, flat(it?.sender), ts]);
+  const t = flat(it?.title), b = flat(it?.body);
+  // 100%同じ内容（件名・本文・送信者が完全一致）は、チャンネル・時刻が違っても1件にまとめる
+  // （同じお知らせが複数チャンネルに並ぶ問題）。中身が薄いものは偶然一致し得るので統合しない。
+  if (Array.from(t + b).length < 30) return null;
+  return JSON.stringify([t, b, flat(it?.sender)]);
 }
 
 /**
@@ -197,7 +198,7 @@ export function dedupExact(items) {
 
 export const DEDUP_REASON = {
   id: '同じIDの連絡のため1件に統合',
-  content: '件名・本文・送信者・日時が完全に同じため1件に統合',
+  content: '件名・本文・送信者が完全に同じため1件に統合',
   'id+content': '同じID・同じ内容の連絡のため1件に統合',
 };
 
@@ -258,7 +259,7 @@ export function relate(items, { days = FAMILY_DAYS } = {}) {
   for (const it of items) {
     const sig = it.kind === 'login_required' ? '' : looseSignature(it.title, it.body);
     if (Array.from(sig).length < 8) { out.push(it); continue; }
-    const key = JSON.stringify([it.source || DEFAULT_SOURCE, flat(it.channel || it.sender), sig]);
+    const key = JSON.stringify([it.source || DEFAULT_SOURCE, flat(it.sender || it.channel), sig]); // 送信者が同じならチャンネル違いでも同じ連絡として束ねる
     if (!fams.has(key)) fams.set(key, []);
     fams.get(key).push(it);
   }

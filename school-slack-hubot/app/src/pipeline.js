@@ -1,6 +1,6 @@
 // 定期チェック1回分: 収集→名寄せ→判定→暗号化ストア保存→通知候補。
 // 個人情報は端末内のみ。外部送信コードは持たない。通知は候補を返すだけ（表示はOS層）。
-import { collectAll, loginItemId } from './collectors.js';
+import { collectAll, loginItemId, isJunkNlobby } from './collectors.js';
 import { group, mergeGroup, dedupExact, relate, looseSignature } from './core/hub.js';
 import { extractDeadline } from './core/deadline.js';
 import { judgeItem, actionEvidence } from './core/judge.js';
@@ -28,7 +28,7 @@ export function isPastDeadline(deadline, now = Date.now()) {
 /** 保存済み項目を名寄せ・判定して表示順に並べる（定期チェックと画面で共通）。 */
 export function judgeAll(raw, profile, judgeOpt = {}) {
   // ①100%同じもの（同じID・完全一致）だけ統合 ②別の連絡網の同じ連絡を束ねる ③判定 ④似た再通知を見分ける
-  return relate(group(dedupExact(raw.map(it => ({ ...it }))), judgeOpt.mergeWindowHours, judgeOpt.mergeThreshold).map(g => {
+  return relate(group(dedupExact(raw.filter(it => !isJunkNlobby(it)).map(it => ({ ...it }))), judgeOpt.mergeWindowHours, judgeOpt.mergeThreshold).map(g => {
     const merged = mergeGroup(g);
     const judged = judgeItem(merged, {
       blocks: profile.blocks, strictProfile: profile.strict === true || profile.id === 'focus', thresholds: judgeOpt.thresholds,
@@ -79,7 +79,7 @@ export async function runCollection(collectors, store, opt = {}) {
   const prevMember = new Set(prev.map(it => it.id));
 
   // 既存項目の既読/スターは保持し、新規分と合わせる（上限 MAX_ITEMS 件、古い順に落とす）
-  const byId = new Map(prev.map(it => [it.id, it]));
+  const byId = new Map(prev.filter(it => !isJunkNlobby(it)).map(it => [it.id, it])); // 旧版が拾ったナビ等のゴミは消す
   // ログインが復旧したソースの「ログイン切れ」項目は消す（次に切れた時に改めて通知されるように）
   for (const [src, st] of Object.entries(status)) {
     if (st.ok && !st.loginRequired) byId.delete(loginItemId(src));

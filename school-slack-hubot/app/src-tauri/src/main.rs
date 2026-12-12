@@ -298,7 +298,8 @@ fn collect_url(source: &str) -> Option<&'static str> {
         "gmail" => Some("https://mail.google.com/mail/u/0/"),
         // ワークスペース直下は「アプリで開く」中継画面で止まることがあるため、ブラウザ版クライアントを直接開く
         "slack" => Some("https://app.slack.com/client/"),
-        "nlobby" => Some("https://nlobby.nnn.ed.jp/"),
+        // お知らせ一覧を直接開く（ホーム経由だとナビしか拾えず中身が取れなかった）
+        "nlobby" => Some("https://nlobby.nnn.ed.jp/news"),
         _ => None,
     }
 }

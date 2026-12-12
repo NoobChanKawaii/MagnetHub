@@ -63,6 +63,15 @@ export function normalizeItem(raw, source, opt = {}) {
 /** ログイン切れ項目の id（ソースごとに固定。毎回別 id にすると周期ごとに通知・蓄積されてしまう）。 */
 export const loginItemId = (source) => `${source}:login_required`;
 
+/** N Lobbyのナビ・バッジ等のゴミ項目（連絡ではない）。実機で新着に並んだもの。 */
+export function isJunkNlobby(it) {
+  if (!it || it.source !== 'nlobby' || it.kind === 'login_required') return false;
+  const t = String(it.title || '').replace(/\s+/g, ' ').trim();
+  const junk = !t || /^(ログインする|ログイン|ログアウト|お知らせ|お知らせ一覧|ホーム|トップ|戻る|メニュー|マイページ)$/.test(t)
+    || /^\d+\+?\s*お知らせ$/.test(t) || /^お知らせ\s*\d+\+?$/.test(t);
+  return junk && String(it.body || '').trim().length < 20;
+}
+
 /**
  * 1ソース分の収集器。fetchItems(ctx) は生データ配列を返す読み取り専用関数。
  * ログイン切れは {loginRequired:true} を返すか kind:'login_required' 項目で表す。
@@ -88,6 +97,7 @@ export function createCollector(source, fetchItems, opt = {}) {
         const it = normalizeItem(r, source, opt);
         // 収集データ側が login_required を名乗って固定 id を乗っ取るのを防ぐ
         if (it && it.id === loginItemId(source)) continue;
+        if (isJunkNlobby(it)) continue;
         if (it && !seen.has(it.id)) { seen.add(it.id); items.push(it); }
       }
       return { source, items, loginRequired: false, unreadSnapshot: raw?.unreadSnapshot === true };

@@ -523,19 +523,19 @@ test('重複: 同じIDを何度収集しても増えず、再通知もしない'
   assert.equal(r2.notifications.length + r3.notifications.length, 0);
 });
 
-test('重複: 件名・本文・送信者・日時が完全一致（複数チャンネルへの同報）だけ1件に統合し、理由と元IDを残す', () => {
-  const a = { id: 'slack:C1-1', source: 'slack', channel: 'a', sender: 'staff', title: '', body: '明日の集会は 体育館 です', ts: D_TS, created_at: D_NOW };
-  const b = { ...a, id: 'slack:C2-1', channel: 'b', body: '明日の集会は　体育館 です ' }; // 空白違いは正規化で同じ
-  const c = { ...a, id: 'slack:C3-1', ts: D_TS + 60 }; // 日時が違う → 統合しない
+test('重複: 件名・本文・送信者が完全一致（複数チャンネルへの同報・時刻違い含む）は1件に統合し、理由と元IDを残す', () => {
+  const a = { id: 'slack:C1-1', source: 'slack', channel: 'a', sender: 'staff', title: '', body: '明日の集会は体育館で9時から行います。持ち物は上履きと筆記用具です。', ts: D_TS, created_at: D_NOW };
+  const b = { ...a, id: 'slack:C2-1', channel: 'b', body: '明日の集会は体育館で9時から行います。持ち物は上履きと筆記用具です。 ' }; // 空白違いは正規化で同じ
+  const c = { ...a, id: 'slack:C3-1', channel: 'c', ts: D_TS + 3600 }; // チャンネル・時刻が違っても100%同じ内容 → 統合する
   const d = { ...a, id: 'slack:C4-1', sender: 'other' }; // 送信者が違う → 統合しない
   const out = dedupExact([a, b, c, d]);
-  assert.equal(out.length, 3);
+  assert.equal(out.length, 2);
   const keep = out.find(x => x.id === 'slack:C1-1');
-  assert.deepEqual(keep.dup_ids, ['slack:C2-1']);
+  assert.deepEqual(keep.dup_ids, ['slack:C2-1', 'slack:C3-1']);
   const j = judge([a, b, c, d].map(x => ({ ...x, read: false })));
   const e = j.find(x => (x.member_ids || []).includes('slack:C2-1'));
   assert.ok(e && e.member_ids.includes('slack:C1-1'), '統合先の member_ids に両方');
-  assert.equal(e.dup_count, 1);
+  assert.equal(e.dup_count, 2);
   assert.match(e.dedup_reason, /完全に同じ/);
   // 統合の片方を読めば既読（同じ連絡）
   assert.equal(dedupExact([{ ...a, read: true }, { ...b, read: false }])[0].read, true);
