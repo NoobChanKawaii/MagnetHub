@@ -14,8 +14,8 @@ export const BETA_MANIFEST_URL = 'https://raw.githubusercontent.com/NoobChanKawa
 // 正式版から表示版を 1 に振り直した（内部41=正式版1、以後 表示=内部-40）。
 // 内部番号を1に戻すと既存アプリ（安定版v34／ベータv40）が「古い版」と判定して
 // 正式版を受け取れなくなるため、更新判定の番号だけは単調増加を続ける。
-export const APP_VERSION = '42';
-export const DISPLAY_VERSION = '2';
+export const APP_VERSION = '43';
+export const DISPLAY_VERSION = '3';
 /** 内部版 → 表示版（41→1、42→2…。振り直し前の版はそのまま） */
 export function displayVersion(v) {
   const n = parseInt(v, 10);

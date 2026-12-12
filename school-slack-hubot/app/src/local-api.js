@@ -6,7 +6,6 @@ import { normalizeProfiles, FilterError, presetCatalog } from './core/filters.js
 import { SecureStoreError } from './secure-store.js';
 import { login, getSession, logout, SLACK_WORKSPACE, APP_VERSION } from './session.js';
 import { conciergeReply, conciergeChat, applyProposal } from './concierge.js';
-import { AI_MODEL_DEFAULT } from './concierge-ai.js';
 import { loadLearning, recordFeedback, learnedWeights, feedbackOf } from './learning.js';
 import { digestConfig, nearDeadlines } from './morning-digest.js';
 import { UPDATE_PUBLIC_KEYS, BUNDLED_VERSIONS, DEFAULT_MANIFEST_URL, DISPLAY_VERSION, displayVersion } from './update-keys.js';
@@ -287,31 +286,15 @@ export function createLocalApi({ store, runCheck = null, staleMs = STALE_MS.pc, 
     if (is('/api/filters/import') || is('/api/filters/export')) {
       throw new LocalApiError(409, 'フィルター共有はありません');
     }
-    if (is('/api/concierge/ai') && method === 'GET') {
-      const cfg = (await store.get('concierge_ai').catch(() => null)) ?? {};
-      return { ok: true, configured: Boolean(cfg.apiKey), model: cfg.model || AI_MODEL_DEFAULT };
-    }
-    if (is('/api/concierge/ai') && method === 'PUT') {
-      // キーは暗号化ストア内だけ。画面へは二度と返さない（configured の真偽のみ）。
-      const key = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-      if (body.clear) { await store.set('concierge_ai', {}); return { ok: true, configured: false, model: AI_MODEL_DEFAULT }; }
-      if (key.length < 10 || key.length > 200 || /\s/.test(key)) throw new LocalApiError(400, 'APIキーの形が正しくありません');
-      const model = /^[a-z0-9._-]{3,60}$/i.test(body.model ?? '') ? body.model : AI_MODEL_DEFAULT;
-      await store.set('concierge_ai', { apiKey: key, model });
-      return { ok: true, configured: true, model };
-    }
     if (is('/api/concierge/chat') && method === 'POST') {
       const items = await judgedItems();
       const profiles = await loadProfiles(store);
       const active = (await store.get('active_profile')) ?? profiles[0].id;
       const settings = defaultSettings(await store.get('settings'));
-      const cfg = (await store.get('concierge_ai').catch(() => null)) ?? {};
-      // 伏せ字対象: 指示文に出たチャンネル名・送信者名・自分の名前（名前自体は外に出さない）
-      const known = [...(settings.workspace.my_names ?? []),
-        ...items.flatMap(i => [i.channel, i.sender])].filter(Boolean);
+      // v43: 外部AIは廃止。以前保存したAPIキーがあれば端末からも消す（ローカル絶対）。
+      if (await store.get('concierge_ai').catch(() => null)) await store.set('concierge_ai', {});
       return { ok: true, ...await conciergeChat(body.message, { items, profiles, activeProfile: active,
-        learning: await loadLearning(store), learningOpt: settings.learning },
-        { apiKey: cfg.apiKey || '', model: cfg.model || AI_MODEL_DEFAULT, known }) };
+        learning: await loadLearning(store), learningOpt: settings.learning }) };
     }
     if (is('/api/concierge/apply') && method === 'POST') {
       try { return await applyProposal(store, body.proposal, { loadProfiles }); }

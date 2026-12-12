@@ -1,12 +1,13 @@
-// コンシェルジュ: 既定は端末内処理のみ。利用者が自分のGemini APIキーを設定した場合だけ、
-// 伏せ字にした指示文を外部AIに送って操作に翻訳させる（連絡本文は送らない。concierge-ai.js）。
+// コンシェルジュ: ローカル絶対。外部AI・外部送信は一切ない（v43で外部AI接続を削除）。
+// 方式は Home Assistant Assist / Rhasspy 系の「意図の文型＋スロット（対象・送信者・チャンネル・
+// ソース・除外）＋実在する送信者/チャンネル名の辞書照合」。文型に当たらない言い方は
+// 文字n-gramの近さで候補を出し、決めつけず確認質問する（assist-canonicalizer系の考え方）。
 // 自然言語 → フィルター変更/整理の「提案」を作り、適用は確認後（applyProposal）にだけ行う。
 // v40（作り直し）: v39 までの弱点 —「重要にしないで」を“上げる”と読む（否定を無視）、「これ隠して」で「これ」という語をミュート、
 // 「削除して」「返信して」を黙ってミュート扱い、「面談？」の記号付きで検索が空振り、「AとBは拾って」を1語扱い、
 // 取り消しはコンシェルジュの最後の1ブロックだけ — を直した。分からない時は決めつけず確認質問し、できないことは正直に断る。
 import { newId, normalizeProfiles, normalizeBlock, blockMatches } from './core/filters.js';
 import { loadLearning, forgetLearning, resetLearning, learningSummary, LEARNING_KEY } from './learning.js';
-import { askConciergeAi } from './concierge-ai.js';
 
 export const UNDO_KEY = 'concierge_undo';
 const UNDO_MAX = 10;
@@ -18,15 +19,20 @@ const DEICTIC = /^(これ|それ|あれ|この|その|あの|ここ|そこ|あ�
 const VAGUE = /^(うるさい|うるさいの|邪魔|じゃま|多すぎ|多い|どうでもいい|つまらない|微妙|変な|余計|いらないの|いらないやつ)$/;
 const GENERIC = /^(フィルター|プロファイル|ブロック|設定|既読|未読|整理|要点|まとめ|連絡|お知らせ|投稿|メッセージ|通知|もの|やつ)$/;
 const SUFFIX = /(っぽい|ぽい|系|関係|関連|みたい|的|など|とか|あたり|まわり|周り)(の|な)?$/;
-const VERB_TAIL = /(は|を|も)?(拾って|拾う|上げて|重要にして|必ず見せて|見せて|隠して|隠す|消して|ミュートして|下げて|弱めて|いらない|要らない|不要|通知して|教えて|ください|下さい|ほしい|欲しい|お願い|して|する|だよ|です|ます|隠さないで|消さないで|下げないで|上げないで|通知しないで|重要じゃない|重要ではない|重要でない|大事じゃない|重要にしないで|拾わないで|優先しないで)+\s*$/;
+const VERB_TAIL = /(は|を|も|に|で)?(拾って|拾う|上げて|重要にして|重要視して|大事にして|優先して|必ず見せて|見せて|表示して|隠して|隠す|消して|消しといて|ミュートして|ミュート|下げて|弱めて|弱めでいい|控えめに|いらない|要らない|不要|通知して|教えて|ください|下さい|ほしい|欲しい|お願い|して|する|だよ|です|ます|な|ね|よ|隠さないで|消さないで|下げないで|上げないで|通知しないで|重要じゃない|重要ではない|重要でない|大事じゃない|重要にしないで|拾わないで|優先しないで|見逃したくない|見たくない|うんざり|うるさいから|うるさい|ちゃんと|絶対に|絶対|もう|やっぱり|やっぱ)+\s*$/;
+const FILLER = /(ちゃんと|絶対に|絶対|もう|やっぱり|やっぱ|なんか|ちょっと|しっかり|きちんと|基本的に|基本|できれば|なるべく)/g;
 
 export function keywordsOf(text) {
   const cleaned = String(text).replace(PUNCT, ' ').trim()
+    .replace(FILLER, '')
+    .replace(/(みたいなの|みたいな|ようなの|ような|っぽいの|ぽいの|系の|関係の|関連の)/g, ' ')
+    .replace(/(からの連絡|から来る連絡|からの|から来る|の連絡|のお知らせ|の告知|のやつ|やつ|のもの|もの|で来る|に来る|来てたら|来たら|チャンネル|だけ|のみ)/g, ' ')
     .replace(VERB_TAIL, '')
     .replace(/^(これからは|今後は|今後|これから)/, '');
-  return cleaned.split(/[、,・\s]+|(?<=[^\s]{2})と(?=[^\s]{2})|(?<=[^\s]{2})や(?=[^\s]{2})|とか|および|及び|の(?=[^の]{2,})/)
-    .map(s => s.replace(STOP, '').replace(/(は|を|が|の|も)$/, '').replace(SUFFIX, '').trim())
-    .filter(s => s.length >= 2 && !DEICTIC.test(s) && !GENERIC.test(s) && !VAGUE.test(s))
+  return cleaned.split(/[、,・\s]+|とか|および|及び|(?<=[^\s]{2})と(?=[^\s]{2})|(?<=[^\s]{2})や(?=[^\s]{2})|の(?=[^の]{2,})/)
+    .map(s => s.replace(STOP, '').replace(/(は|を|が|の|も|に|で|から|なら|だけ|のみ|系|関係|関連)$/, '').replace(SUFFIX, '').replace(VERB_TAIL, '').trim())
+    .filter(s => s.length >= 2 && !DEICTIC.test(s) && !GENERIC.test(s) && !VAGUE.test(s)
+      && !/^(来る|来て|ある|いる|する|なる|そのまま|他|ほか|全部|すべて)$/.test(s))
     .slice(0, 4);
 }
 
@@ -45,6 +51,9 @@ const CONCEPTS = {
   面談: { keywords: ['面談', '三者面談', '個別相談', '面接'] },
   授業: { keywords: ['授業', '休講', '補講', '振替', '時間割'] },
   進路: { keywords: ['進路', '大学', '受験', '入試', '出願', 'オープンキャンパス'] },
+  告知: { keywords: ['告知', 'お知らせ', '案内'] }, キャンペーン: { alias: '宣伝' },
+  提出: { keywords: ['提出', '締切', '期限'] }, 試験: { keywords: ['試験', 'テスト', '考査'] },
+  スクーリング: { keywords: ['スクーリング', '通学', '登校'] }, 奨学金: { keywords: ['奨学金', '給付', '貸与'] },
 };
 function concept(k) {
   let c = CONCEPTS[norm(k)] ?? CONCEPTS[k];
@@ -85,13 +94,31 @@ const NEG_RE = [
   ['suppress', /(重要じゃない|重要ではない|重要でない|大事じゃない|大事ではない|重要にしないで|上げないで|通知しないで|優先しないで|拾わないで|目立たせないで)/],
 ];
 const OP_RE = [
-  ['mute', /(隠して|消して|ミュート|いらない|要らない|不要|見たくない|出さないで|非表示)/],
-  ['suppress', /(下げて|弱めて|優先度.*下|控えめに|目立たなく)/],
-  ['boost', /(拾って|上げて|重要にして|大事にして|必ず見せて|見せて|通知して|優先して|逃したくない|見逃したくない)/],
+  ['mute', /(隠して|消して|消しといて|ミュート|いらない|要らない|不要|見たくない|出さないで|非表示|うんざり|うるさいから消|もう見たくない|排除して|ブロックして)/],
+  ['suppress', /(下げて|弱めて|弱めで|優先度.*下|控えめに|目立たなく|後回し|優先度低|重要度低)/],
+  ['boost', /(拾って|上げて|重要にして|重要視して|大事にして|必ず見せて|見せて|表示して|通知して|優先して|逃したくない|見逃したくない|絶対.*(見|表示|拾)|ちゃんと拾|目立たせて|上に出して)/],
 ];
 const anyOp = (m) => NEG_RE.some(([, re]) => re.test(m)) || OP_RE.some(([, re]) => re.test(m));
 
-function clauseBlock(clause) {
+function entitySlots(body, entities = {}) {
+  const senders = [], channels = [];
+  let rest = body;
+  const known = [...(entities.senders ?? []).map(n => ['sender', n]), ...(entities.channels ?? []).map(n => ['channel', n])]
+    .filter(([, n]) => String(n).trim().length >= 2).sort((a, b) => String(b[1]).length - String(a[1]).length);
+  for (const [kind, name] of known) {
+    if (!rest.includes(name)) continue;
+    (kind === 'sender' ? senders : channels).push(name);
+    rest = rest.split(name).join(' ');
+  }
+  // 「○○先生／○○さん／○○係・局からの連絡」は送信者スロット（本名でも端末内だけ）
+  const sm = /([\wぁ-んァ-ヶ一-龠ー]{1,12}?(?:先生|さん|係|局|担任|教務|事務局|生徒会))(?:から|の連絡|のやつ|は|を|だけ)/.exec(rest);
+  if (sm && !senders.length && !/関係$/.test(sm[1])) { senders.push(sm[1]); rest = rest.replace(sm[1], ' '); }
+  else if (/先生(から|の連絡|だけ)/.test(rest) && !senders.length) { senders.push('先生'); rest = rest.replace('先生', ' '); }
+  const cm = /([\w\-ぁ-んァ-ヶ一-龠ー]{2,30})チャンネル/.exec(rest);
+  if (cm && !channels.length) { channels.push(cm[1]); rest = rest.replace(cm[0], ' '); }
+  return { senders, channels, rest };
+}
+function clauseBlock(clause, entities = {}) {
   const neg = NEG_RE.find(([, re]) => re.test(clause));
   const hit = neg ?? OP_RE.find(([, re]) => re.test(clause));
   if (!hit) return null;
@@ -99,12 +126,19 @@ function clauseBlock(clause) {
   const ex = /(?:ただし|但し|except)(.+?)(?:は)?(?:除いて|以外|を除く|は別)/.exec(body) || /(.+?)以外/.exec(body);
   if (ex && ex[1].length <= 30) { exclude = keywordsOf(ex[1]); body = body.replace(ex[0], ''); }
   const scope = scopeOf(body);
-  let kw = keywordsOf(body.replace(/#[\w\-ぁ-んァ-ヶ一-龠ー]+/g, '').replace(/slack|スラック|gmail|メール|n\s?lobby/gi, ''));
+  const ent = entitySlots(body, entities);
+  let kw = keywordsOf(ent.rest.replace(/#[\w\-ぁ-んァ-ヶ一-龠ー]+/g, '').replace(/slack|スラック|gmail|メール|n\s?lobby/gi, ''));
   kw = kw.filter(k => !/^(dm|メンション|全体|全体メンション|一斉|自分|個人|宛て?|自分宛|私宛)$/i.test(k));
-  const deictic = /(これ|それ|あれ|この|その|あの)/.test(body) && !kw.length;
-  if (!kw.length && !scope.channels.length && scope.dm == null && !scope.mention) return { op: hit[0], empty: true, deictic };
+  kw = kw.flatMap(k => {
+    const parts = Object.keys(CONCEPTS).filter(c => c.length >= 2 && k.includes(c) && k !== c);
+    return parts.length && k.replace(new RegExp(parts.join('|'), 'g'), '').replace(/(は|を|が|の|なら|であれば|だけ)/g, '').length <= 1 ? parts : [k];
+  });
+  const channels = [...new Set([...scope.channels, ...ent.channels])];
+  const deictic = /(これ|それ|あれ|この|その|あの)/.test(body) && !kw.length && !ent.senders.length;
+  if (!kw.length && !channels.length && !ent.senders.length && !scope.sources.length && scope.dm == null && !scope.mention)
+    return { op: hit[0], empty: true, deictic };
   const op = hit[0];
-  return { op, keywords: kw, exclude_keywords: exclude, ...scope };
+  return { op, keywords: kw, senders: ent.senders, exclude_keywords: exclude, ...scope, channels };
 }
 function itemText(i) {
   return norm([i.title, i.body, i.summary, i.brief?.text, i.channel, i.sender, i.source].filter(Boolean).join(' '));
@@ -127,8 +161,10 @@ const itemLine = (i) => '・' + (i.brief?.text || i.summary || i.title || '(無�
 const CANT_RE = /(送信|送って|返信|返事|投稿|書き込|リアクション|いいね|削除|消去|ログアウト|ログイン|パスワード|退会|申し込んで|申込んで|応募して|提出して|参加登録|連絡して)(して|しといて|しておいて)?(ください|下さい|ほしい|欲しい|おいて|くれ|よ|お願い)?[。！!]*$/;
 const UNDO_RE = /((さっき|直前|最後|今の)(の)?.{0,8}(取り消|戻して|やめて|キャンセル))|元に戻して|もとに戻して|やっぱり(やめ|なし|取り消)|^(取り消し|取消|取り消して|取消して|戻して|キャンセル|やっぱなし|なしで|アンドゥ|undo)[。！!]*$/i;
 
-export function parseConcierge(message) {
-  const m = String(message ?? '').trim().slice(0, 500);
+export function parseConcierge(message, entities = {}) {
+  // 「Slackはそのまま」等は対象外の宣言なので、操作の対象に混ぜない
+  const m = String(message ?? '').trim().slice(0, 500)
+    .replace(/(slack|スラック|gmail|メール|n\s?lobby)はそのまま(で|に)?(いい|して)?/gi, '');
   if (!m) return { intent: 'help' };
   if (/(何ができる|なにができる|できること|できないこと|使い方|ヘルプ|^help$)/i.test(m)) return { intent: 'help' };
   if (/^(こんにちは|こんばんは|おはよう|やあ|hello|hi)[。！!\s]*$/i.test(m)) return { intent: 'greeting' };
@@ -161,11 +197,12 @@ export function parseConcierge(message) {
   if (/(標準|普通|いつも通り|いつもどおり)/.test(m) && /(戻|切り替え|プロファイル)/.test(m)) return { intent: 'profile', profile_id: 'standard' };
   // 最重要のみ表示（「最重要以外来ないように」「重要だけ見せて」／解除は「全部表示に戻して」）
   if (/(最重要|重要|大事なもの|大事な連絡)(だけ|のみ)(見せて|表示|拾って|にして)?/.test(m)
-      || /(最重要|重要|大事なもの|大事な連絡)(の連絡|のもの|な連絡)?以外.*(来ない|出さない|表示しない|隠して|いらない|更新)/.test(m)) {
+      || /(最重要|重要|大事なもの|大事な連絡)(の連絡|のもの|な連絡)?以外.*(来ない|出さない|表示しない|隠して|いらない|更新)/.test(m)
+      || /(重要|大事)じゃない(やつ|もの|連絡)?(は|を)?(全部|すべて)?(隠して|消して|いらない|出さないで)/.test(m)) {
     if (/(やめて|解除|戻して|オフ|なしにして)/.test(m)) return { intent: 'only-important', enabled: false };
     return { intent: 'only-important', enabled: true };
   }
-  if (/(全部|すべて|全て)(表示|見せて|出して).*(戻して|ほしい|ください)?$/.test(m) && /(戻|全部表示|すべて表示)/.test(m)) {
+  if (/(やっぱり|やっぱ)?(全部|すべて|全て)(表示|見せて|出して)/.test(m)) {
     return { intent: 'only-important', enabled: false };
   }
   // 朝の締切まとめ（任意）のオン/オフ・時刻
@@ -199,12 +236,19 @@ export function parseConcierge(message) {
   const clauses = m.split(/[、,。]|けど|けれど|あと(?=\S)|それと|それから|一方/).map(x => x.trim()).filter(Boolean);
   const blocks = [];
   for (const c of (clauses.length > 1 ? clauses : [m])) {
-    const b = clauseBlock(c);
+    const b = clauseBlock(c, entities);
     if (b) { blocks.push(b); continue; }
     // 「ただし宣伝は除いて」のように操作語の無い除外の節は、直前の指示の除外条件にする
     const ex = /^(?:ただし|但し)?(.+?)(?:は|を)?(?:除いて|除く|以外|は別)/.exec(c);
     const prev = blocks[blocks.length - 1];
     if (ex && prev && !prev.empty) prev.exclude_keywords = [...(prev.exclude_keywords ?? []), ...keywordsOf(ex[1])];
+  }
+  // 「原神同好会は拾って、他の同好会は隠して」→ 後者は前者を除外する
+  for (let i = 1; i < blocks.length; i++) {
+    if (!/他|ほか/.test(clauses[i] ?? '')) continue;
+    const prevKw = blocks.slice(0, i).flatMap(b => b.keywords ?? []);
+    const ex = prevKw.filter(k => (blocks[i].keywords ?? []).some(x => k.includes(x) && k !== x));
+    if (ex.length) blocks[i].exclude_keywords = [...(blocks[i].exclude_keywords ?? []), ...ex];
   }
   const real = blocks.filter(b => !b.empty);
   if (!real.length && blocks.length) return { intent: 'clarify', ask: blocks[0].deictic ? 'deictic' : 'target', op: blocks[0].op };
@@ -218,7 +262,7 @@ export function parseConcierge(message) {
   }
   const removes = real.filter(b => b.op === 'unmute' || b.op === 'unsuppress');
   if (removes.length && removes.length === real.length) {
-    return { intent: 'remove-blocks', keywords: removes.flatMap(b => b.keywords), channels: removes.flatMap(b => b.channels), op: removes[0].op === 'unmute' ? 'mute' : 'suppress' };
+    return { intent: 'remove-blocks', keywords: removes.flatMap(b => b.keywords), channels: removes.flatMap(b => b.channels), senders: removes.flatMap(b => b.senders ?? []), op: removes[0].op === 'unmute' ? 'mute' : 'suppress' };
   }
   const adds = real.filter(b => !removes.includes(b));
   if (adds.length > 1) return { intent: 'add-blocks', blocks: adds };
@@ -248,9 +292,32 @@ function affectedCount(block, items) {
   } catch { return 0; }
 }
 
+// 文型に当たらない言い方への近さ判定（文字bigramのDice係数）。決めつけず候補だけ出す。
+const TEMPLATES = ['今日の要点を教えて', '今週の締切は？', '未読を全部既読にして', '期限切れだけ整理して',
+  '最重要だけ見せて', '全部表示に戻して', 'さっきの取り消して', '宣伝は隠して', '同好会は拾って',
+  '雑談は下げて', 'DMは必ず見せて', '全体メンションは弱めて', '朝の締切まとめを7時にオンにして',
+  '集中モードにして', 'ゆるくして', '学習どうなってる？', '何ができる？'];
+function bigrams(t) {
+  const x = norm(t).replace(/[\s。、！!？?「」]/g, '');
+  const set = new Set();
+  for (let i = 0; i + 1 < x.length; i++) set.add(x.slice(i, i + 2));
+  return set;
+}
+export function nearestTemplates(message, max = 3) {
+  const a = bigrams(message);
+  if (!a.size) return [];
+  return TEMPLATES.map(t => {
+    const b = bigrams(t);
+    const hit = [...a].filter(g => b.has(g)).length;
+    return { t, score: (2 * hit) / (a.size + b.size) };
+  }).filter(x => x.score >= 0.18).sort((x, y) => y.score - x.score).slice(0, max).map(x => x.t);
+}
+
 /** 提案を作るだけ。ここでは何も変更しない。items は判定済み連絡（要点説明用）。 */
 export function conciergeReply(message, { items = [], profiles = [], activeProfile = null, learning = null, learningOpt = {} } = {}) {
-  const p = parseConcierge(message);
+  const entities = { senders: [...new Set(items.map(i => i.sender).filter(Boolean))],
+    channels: [...new Set(items.map(i => i.channel).filter(Boolean))] };
+  const p = parseConcierge(message, entities);
   const none = (reply, extra = {}) => ({ reply, proposal: null, ...extra });
   if (p.intent === 'learning-status') return none(learningSummary(learning ?? { votes: {} }, learningOpt));
   if (p.intent === 'reset-learning' || p.intent === 'forget-learning' || p.intent === 'set-learning') {
@@ -346,9 +413,11 @@ export function conciergeReply(message, { items = [], profiles = [], activeProfi
   if (p.intent === 'remove-blocks') {
     const prof = profiles.find(x => x.id === activeProfile) ?? profiles[0];
     const kws = (p.keywords ?? []).map(norm), chs = (p.channels ?? []).map(norm);
+    const snds = (p.senders ?? []).map(norm);
     const hits = (prof?.blocks ?? []).filter(b => b.enabled && (!p.op || b.action?.op === p.op)
       && (kws.some(k => norm(b.name).includes(k) || b.match.keywords.some(x => norm(x).includes(k) || k.includes(norm(x))) || b.match.channels.some(c => norm(c).includes(k)))
-        || chs.some(c => b.match.channels.some(x => norm(x).includes(c)))));
+        || chs.some(c => b.match.channels.some(x => norm(x).includes(c)))
+        || snds.some(x => (b.match.senders ?? []).some(y => norm(y).includes(x) || x.includes(norm(y))))));
     if (!hits.length) {
       const what = [...(p.keywords ?? []), ...(p.channels ?? []).map(c => '#' + c)].join('・') || '指定のもの';
       return none(p.op === 'mute'
@@ -362,14 +431,14 @@ export function conciergeReply(message, { items = [], profiles = [], activeProfi
   if (p.intent === 'add-block' || p.intent === 'add-blocks') {
     const mk = (b) => {
       const t = expandBlockTerms(b.keywords);
-      const label = [...b.keywords, ...b.channels.map(c => '#' + c)].join('・') || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : b.mention === 'direct' ? '自分宛て' : '');
+      const label = [...(b.senders ?? []), ...b.keywords, ...b.channels.map(c => '#' + c)].join('・') || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : b.mention === 'direct' ? '自分宛て' : b.sources?.length ? b.sources.join('/') : '');
       return { id: newId(), name: ('コンシェルジュ: ' + label + (b.op === 'mute' ? '（隠す）' : b.op === 'suppress' ? '（下げる）' : '')).slice(0, 40), enabled: true,
         match: { mode: 'any', keywords: t.keywords, exclude_keywords: b.exclude_keywords ?? [],
-          channels: [...(b.channels ?? []), ...t.channels], senders: [], kinds: [], mention: b.mention ?? '', dm: b.dm ?? null,
+          channels: [...(b.channels ?? []), ...t.channels], senders: b.senders ?? [], kinds: [], mention: b.mention ?? '', dm: b.dm ?? null,
           channel_scope: '', time: null, weekdays: [], sources: b.sources ?? [] },
         action: { op: b.op, value: b.op === 'boost' ? 30 : b.op === 'suppress' ? 30 : 0 } };
     };
-    const descOf = (b, blk) => `「${[...b.keywords, ...b.channels.map(c => '#' + c)].join('・') || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : '自分宛て')}」を${OP_TEXT[b.op]}` +
+    const descOf = (b, blk) => `「${[...(b.senders ?? []), ...b.keywords, ...b.channels.map(c => '#' + c)].join('・') || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : b.mention === 'direct' ? '自分宛て' : b.sources?.join('/'))}」を${OP_TEXT[b.op]}` +
       (b.exclude_keywords?.length ? `（${b.exclude_keywords.join('・')}は除く）` : '') +
       (b.sources?.length ? `［${b.sources.join('/')}のみ］` : '') +
       (blk.match.keywords.length > b.keywords.length || blk.match.channels.length > b.channels.length ? `［${[...blk.match.keywords, ...blk.match.channels.map(c => '#' + c)].slice(0, 6).join('・')} などに当てます］` : '');
@@ -387,8 +456,11 @@ export function conciergeReply(message, { items = [], profiles = [], activeProfi
     return { reply: `${blocks.length}件まとめて提案します: ${desc}。${countText}${warn}${hint}よければ「適用する」を押してください。`,
       proposal: { type: 'add-blocks', blocks, description: desc } };
   }
-  const help = '例えばこんなことができます。\n・質問:「今日の要点」「今週の締切は？」「面談の連絡ある？」「なぜこれが重要？」「なぜ○○が出ない？」\n・フィルター:「同好会は拾って、雑談は隠して」「宣伝っぽいのは下げて」「DMは必ず見せて」「全体メンションは弱めて」「○○は隠さないで」「さっきの取り消して」\n・整理:「未読を全部既読にして」「期限切れだけ整理して」\n・学習:「○○の学習を消して」「学習どうなってる？」\n・朝の締切まとめ（任意）:「朝の締切まとめを7時にオンにして」\nできないこと: 送信・返信・投稿・リアクション・削除・申し込み・ログイン操作（読み取り専用です）。\n変更は提案だけして、適用は確認後です。Gemini APIキーを設定すると、伏せ字にした指示文だけを外部AIに送って賢く翻訳します（連絡本文は送りません）。';
-  return none(p.unknown ? 'すみません、どうしたいのか分かりませんでした。\n' + help : help, p.unknown ? { choices: ['今日の要点', '何ができる？'] } : {});
+  const help = '例えばこんなことができます。\n・質問:「今日の要点」「今週の締切は？」「面談の連絡ある？」「なぜこれが重要？」「なぜ○○が出ない？」\n・フィルター:「同好会は拾って、雑談は隠して」「宣伝っぽいのは下げて」「○○先生からの連絡は重要視して」「DMは必ず見せて」「全体メンションは弱めて」「○○は隠さないで」「さっきの取り消して」\n・整理:「未読を全部既読にして」「期限切れだけ整理して」\n・学習:「○○の学習を消して」「学習どうなってる？」\n・朝の締切まとめ（任意）:「朝の締切まとめを7時にオンにして」\nできないこと: 送信・返信・投稿・リアクション・削除・申し込み・ログイン操作（読み取り専用です）。\n変更は提案だけして、適用は確認後です。処理はすべてこの端末の中だけで、指示文も連絡も外へ送りません。';
+  if (!p.unknown) return none(help);
+  const near = nearestTemplates(message);
+  return none('すみません、その言い方はまだ分かりませんでした。近いのはこのあたりです。押すか、対象（キーワード・チャンネル・送信者）と「拾って／下げて／隠して」で言ってみてください。',
+    { choices: near.length ? near : ['今日の要点', '何ができる？'] });
 }
 
 async function pushUndo(store, entry) {
@@ -507,82 +579,7 @@ export async function applyProposal(store, proposal, { loadProfiles }) {
   throw new Error('適用できない提案です');
 }
 
-/** 外部AIの検証済み plan → 提案。適用は従来どおり確認後（applyProposal）だけ。 */
-export function conciergeReplyFromPlan(plan, ctx = {}) {
-  const { items = [], profiles = [], activeProfile = null } = ctx;
-  const none = (reply, extra = {}) => ({ reply, proposal: null, ...extra });
-  switch (plan?.action) {
-    case 'undo': return conciergeReply('取り消し', ctx);
-    case 'profile': return conciergeReply({ standard: '標準に戻して', focus: '集中モードにして', relaxed: 'ゆるくして' }[plan.profile_id] ?? '何ができる？', ctx);
-    case 'read_all': return conciergeReply('未読を全部既読にして', ctx);
-    case 'read_expired': return conciergeReply('期限切れだけ整理して', ctx);
-    case 'only_important': return conciergeReply(plan.enabled ? '最重要のみ拾って' : '全部表示に戻して', ctx);
-    case 'morning_digest': return conciergeReply(plan.enabled ? `朝の締切まとめを${plan.time ? plan.time.replace(':', '時') + '分' : ''}にオンにして` : '朝の締切まとめをオフにして', ctx);
-    case 'learning': return conciergeReply(plan.mode === 'reset' ? '学習をリセットして'
-      : plan.mode === 'forget' ? `${(plan.keywords ?? []).join('と')}の学習を消して`
-      : plan.mode === 'on' ? '学習を再開して' : plan.mode === 'off' ? '学習を止めて' : '学習どうなってる？', ctx);
-    case 'cannot': return none(plan.reply || 'ごめんなさい、それはできません。MagnetHub は読み取り専用で、送信・返信・投稿・削除・申し込み・ログイン操作はしません。表示の絞り込みと整理ならできます。',
-      { choices: ['今日の要点', '何ができる？'] });
-    case 'clarify': return none(plan.question || 'どうしたいのか、もう少し具体的に教えてください。',
-      plan.choices?.length ? { choices: plan.choices } : {});
-    case 'help': return conciergeReply('何ができる？', ctx);
-    case 'remove_blocks': {
-      const prof = profiles.find(x => x.id === activeProfile) ?? profiles[0];
-      const kws = (plan.keywords ?? []).map(norm), chs = (plan.channels ?? []).map(norm);
-      const hits = (prof?.blocks ?? []).filter(b => b.enabled
-        && (kws.some(k => norm(b.name).includes(k) || b.match.keywords.some(x => norm(x).includes(k) || k.includes(norm(x))) || b.match.channels.some(c => norm(c).includes(k)))
-          || chs.some(c => b.match.channels.some(x => norm(x).includes(c)))));
-      if (!hits.length) return none(`「${[...(plan.keywords ?? []), ...(plan.channels ?? []).map(c => '#' + c)].join('・')}」に当たるフィルターは見つかりませんでした。`);
-      const desc = `${hits.map(b => `「${b.name}」`).join('・')}を外す`;
-      return { reply: `${desc}提案です。よければ「適用する」を押してください。`,
-        proposal: { type: 'remove-blocks', block_ids: hits.map(b => b.id), description: desc } };
-    }
-    case 'add_blocks': {
-      const blocks = plan.blocks.map(b => {
-        const t = expandBlockTerms(b.keywords);
-        const label = [...b.keywords, ...b.channels.map(c => '#' + c), ...b.senders].join('・')
-          || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : '自分宛て');
-        return { id: newId(), name: ('コンシェルジュ: ' + label + (b.op === 'mute' ? '（隠す）' : b.op === 'suppress' ? '（下げる）' : '')).slice(0, 40), enabled: true,
-          match: { mode: 'any', keywords: t.keywords, exclude_keywords: b.exclude_keywords ?? [],
-            channels: [...b.channels, ...t.channels], senders: b.senders ?? [], kinds: [], mention: b.mention ?? '', dm: b.dm ?? null,
-            channel_scope: '', time: null, weekdays: [], sources: b.sources ?? [] },
-          action: { op: b.op, value: b.op === 'boost' || b.op === 'suppress' ? 30 : 0 } };
-      });
-      const desc = plan.blocks.map(b => `「${[...b.keywords, ...b.channels.map(c => '#' + c), ...b.senders].join('・') || (b.dm ? 'DM' : b.mention === 'broadcast' ? '全体メンション' : '自分宛て')}」を${OP_TEXT[b.op] ?? '上げる'}`
-        + (b.exclude_keywords?.length ? `（${b.exclude_keywords.join('・')}は除く）` : '')).join('、');
-      const counts = blocks.map(b => affectedCount(b, items.filter(i => !i.hidden || b.action.op !== 'mute')));
-      const head = plan.reply ? plan.reply + '\n' : '';
-      return { reply: `${head}${desc}フィルターを提案します。今の連絡のうち ${counts.join('件・')}件に効きます。「取り消し」で戻せます。よければ「適用する」を押してください。`,
-        proposal: blocks.length === 1
-          ? { type: 'add-block', block: blocks[0], description: desc }
-          : { type: 'add-blocks', blocks, description: desc } };
-    }
-    default: return conciergeReply('', ctx);
-  }
-}
-
-const LOCAL_DATA_INTENTS = new Set(['summary', 'search', 'deadlines', 'why', 'greeting', 'help']);
-/**
- * コンシェルジュ入口。連絡の中身が要る質問は端末内で答える（本文を外に出さないため）。
- * フィルター指示は、APIキー設定時だけ伏せ字の指示文を外部AIに翻訳させ、失敗したら端末内処理に落とす。
- */
-export async function conciergeChat(message, ctx = {}, ai = {}) {
-  const local = () => conciergeReply(message, ctx);
-  const intent = parseConcierge(message).intent;
-  if (!ai.apiKey) {
-    const r = local();
-    if (intent === 'help' && parseConcierge(message).unknown) {
-      r.reply += '\n（コンシェルジュ画面で自分のGemini APIキーを設定すると、指示文だけを外部AIに送って、もっと自然な言い方も理解できるようになります。連絡本文は送りません）';
-    }
-    return r;
-  }
-  if (LOCAL_DATA_INTENTS.has(intent)) return local();
-  try {
-    const plan = await askConciergeAi({ message, apiKey: ai.apiKey, model: ai.model, known: ai.known ?? [], fetchFn: ai.fetchFn });
-    return conciergeReplyFromPlan(plan, ctx);
-  } catch {
-    const r = local();
-    r.reply += '\n（外部AIに接続できなかったため、端末内処理で答えています）';
-    return r;
-  }
+/** コンシェルジュ入口。ローカル絶対: 指示文も連絡も端末の外へ送らない。 */
+export async function conciergeChat(message, ctx = {}) {
+  return conciergeReply(message, ctx);
 }

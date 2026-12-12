@@ -1,6 +1,6 @@
 <!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MagnetHub — 連絡は、要点だけでいい。</title>
-<meta name="description" content="Slack・Gmail・N Lobbyの連絡を要点だけに。MagnetHubは正式版 v2 の非公式アプリです。">
+<meta name="description" content="Slack・Gmail・N Lobbyの連絡を要点だけに。MagnetHubは正式版 v3 の非公式アプリです。">
 <meta property="og:title" content="MagnetHub — 連絡は、要点だけでいい。"><meta property="og:url" content="https://noobchankawaii.github.io/MagnetHub/">
 <style>
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;color:#0d2b21;background:#f4fbf7;overflow-x:hidden}
@@ -88,7 +88,7 @@ input[type=range]::-moz-range-thumb{width:34px;height:34px;border-radius:50%;bor
 .point.done{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){.pill,.chip,.ask button,.long .drop,.long .keep,.point{transition:none}}
 </style></head><body>
-<nav><div class="logo"><i>M</i>MagnetHub</div><div class="links"><a href="#feel">体験する</a><a href="#features">できること</a><a href="spec.html">仕様書</a><a class="badge" href="#final">正式版 v2</a></div></nav>
+<nav><div class="logo"><i>M</i>MagnetHub</div><div class="links"><a href="#feel">体験する</a><a href="#features">できること</a><a href="spec.html">仕様書</a><a class="badge" href="#final">正式版 v3</a></div></nav>
 
 <header class="hero" id="hero"><canvas id="field"></canvas>
 <div class="notif" style="left:6%;top:18%" data-x="6" data-y="18"><span class="src slack">SLACK</span><b>@channel 全体連絡</b>また自分は関係なさそう…</div>
@@ -98,7 +98,7 @@ input[type=range]::-moz-range-thumb{width:34px;height:34px;border-radius:50%;bor
 <div class="hero-in"><div class="magnet">M</div><div class="eyebrow">SLACK · GMAIL · N LOBBY</div>
 <h1>通知の海に、<br><span class="grad">静けさを。</span></h1>
 <p class="lead">3つの連絡網を、ひとつの磁石で。<br>MagnetHubは、大事な連絡だけを引き寄せて、<br>一行の要点にして届けます。</p>
-<a class="pill" href="#feel">さわって体験する ↓</a><p class="note">非公式アプリ／正式版 v2。</p></div></header>
+<a class="pill" href="#feel">さわって体験する ↓</a><p class="note">非公式アプリ／正式版 v3。</p></div></header>
 
 <section><div class="wrap reveal"><div class="kicker">THE IDEA</div><h2>連絡は、<br>要点だけでいい。</h2>
 <p class="sub">メンションが付いていても、関係ない連絡がある。メンションがなくても、絶対に見落とせない連絡がある。MagnetHubは、その「ムラ」ごと片付けます。</p>
@@ -141,7 +141,7 @@ input[type=range]::-moz-range-thumb{width:34px;height:34px;border-radius:50%;bor
 </div></div></section>
 
 <section><div class="wrap reveal"><div class="kicker">CONCIERGE</div><h2>話しかけるだけで、<br>整う。</h2>
-<p class="sub">フィルター操作と整理整頓だけを任せられる、アプリの中のコンシェルジュ。自分のGemini APIキーをつなげば、伏せ字にした指示文だけを外部AIに渡して、自然な言い方まで理解します。連絡の本文は、端末から一歩も出ません。できないことは、できないと正直に言います。</p>
+<p class="sub">フィルター操作と整理整頓だけを任せられる、アプリの中のコンシェルジュ。「○○先生からの連絡は重要視して」のような自然な言い方を、端末の中の文型と辞書だけで理解します。指示文も連絡の本文も、端末から一歩も出ません。外部AIは使いません。できないことは、できないと正直に言います。</p>
 <div class="chat" id="chat"><div class="bubble ai">こんにちは。連絡の見え方、どう整えましょうか？</div>
 <div class="ask"><button data-q="同好会の告知は拾って、全体連絡は弱めて" data-a="了解です。同好会の告知を拾い、@channelの優先度を下げる提案を作りました。適用しますか？">同好会は拾って、全体連絡は弱めて</button>
 <button data-q="締切が近いものを教えて" data-a="近い順に並べました。残り日数だけ表示するので、ひと目で分かります。">締切が近いものを教えて</button>
@@ -158,9 +158,9 @@ input[type=range]::-moz-range-thumb{width:34px;height:34px;border-radius:50%;bor
 <div class="step"><b>3</b><h3>要点だけ読む</h3><p>重要なものから、一行で。あとは自分の時間へ。</p></div></div></div></section>
 
 <section class="final" id="final"><div class="wrap reveal"><div class="magnet">M</div><h2>連絡は、<br>要点だけでいい。</h2>
-<p class="sub" style="margin:auto">MagnetHub 正式版 v2。</p>
+<p class="sub" style="margin:auto">MagnetHub 正式版 v3。</p>
 <p style="margin-top:30px"><a class="pill" href="spec.html">仕様書を読む</a></p></div></section>
-<footer>MagnetHub（非公式・正式版 v2）／学校公式アプリではありません<br><a href="spec.html">仕様書</a> · <a href="https://github.com/NoobChanKawaii/MagnetHub">ソースコード</a></footer>
+<footer>MagnetHub（非公式・正式版 v3）／学校公式アプリではありません<br><a href="spec.html">仕様書</a> · <a href="https://github.com/NoobChanKawaii/MagnetHub">ソースコード</a></footer>
 
 <script>
 const io=new IntersectionObserver(es=>es.forEach(e=>e.isIntersecting&&e.target.classList.add('in')),{threshold:.12});
