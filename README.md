@@ -1,6 +1,9 @@
 # MagnetHub
 
-非公式の学校情報ハブ（Slack / Gmail / N Lobby）。個人情報は端末内のみで保管し、外部送信しません。読み取り専用です。
+非公式の学校情報ハブ（Slack / Gmail / N Lobby）、正式版 v3。個人情報は端末内のみで保管し、外部送信しません。読み取り専用です。コンシェルジュも端末内のみで処理します（ローカル絶対、外部AI・Gemini接続なし）。
+
+- 紹介ページ: https://noobchankawaii.github.io/MagnetHub/
+- 仕様書: https://noobchankawaii.github.io/MagnetHub/spec.html
 
 - プライバシー: [PRIVACY.md](PRIVACY.md)
 - 安全性確認: [SAFETY.md](SAFETY.md)
