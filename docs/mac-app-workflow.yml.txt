@@ -3,8 +3,19 @@ name: mac-app
 # 利用者は MagnetHub.app.zip を解凍して MagnetHub.app を「アプリケーション」へ入れるだけ。
 # 以後の更新はアプリ単体（起動時に署名・ハッシュ検証して自動入替＋再起動）。コマンド不要。
 # push では走らせない（アセットが変わると署名済み manifest のハッシュと合わなくなるため手動実行のみ）。
+# v34〜: channel=beta（試行用）は Release を prerelease（Latest にしない）で作る。zip の置き場所 release/v<版>/ は共通。
+#        どちらのチャンネルに配るかはこのワークフローではなく、後で署名する manifest（sign-manifest.mjs beta / promote）で決まる。
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: '配信チャンネル（beta=試行用・prerelease／stable=全体）'
+        type: choice
+        options:
+          - beta
+          - stable
+        default: beta
+        required: true
 permissions:
   contents: write
 jobs:
@@ -21,6 +32,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Refuse rebuilding a published version
+        # 同じ版を作り直すと zip のバイト列が変わり、署名済み manifest（ベータで試した物）と食い違う。
+        # 全体配信は再ビルドせず sign-manifest.mjs promote で行う。直したい時は版を上げる。
+        # （どの manifest にも署名していない失敗ビルドを作り直す時だけ、release/v<版>/ を消してから再実行）
+        run: |
+          V="$(tr -d ' \n' < version.txt)"
+          if [ -e "release/v${V}/MagnetHub.app.zip" ]; then
+            echo "release/v${V}/MagnetHub.app.zip は既にあります。版を上げてから実行してください（全体配信は sign-manifest.mjs promote。再ビルドしない）"
+            exit 1
+          fi
       - name: Build MagnetHub.app (universal)
         working-directory: school-slack-hubot/app
         run: |
@@ -45,11 +66,18 @@ jobs:
       - name: Publish release asset
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           TAG="v$(tr -d ' \n' < version.txt)"
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "MagnetHub $TAG" \
-              --notes "Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
+          NOTES="Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
+          if [ "$CHANNEL" = "beta" ]; then
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" --title "MagnetHub $TAG（ベータ）" --prerelease --latest=false \
+                --notes "ベータ版（試行用）です。不安定な場合があります。更新チャンネルを「ベータ版」にした端末だけに届きます（安定版の利用者には届きません）。全体配信は検証後に行います。"
+            fi
+          else
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "MagnetHub $TAG" --notes "$NOTES"
+          fi
           gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber
       - name: Put app zip in repo (raw URL for in-app update)
         # 旧版アプリ（v29/v30）は WebView fetch で取得するため CORS 可の raw.githubusercontent.com が必要。
