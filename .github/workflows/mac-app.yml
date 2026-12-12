@@ -3,8 +3,19 @@ name: mac-app
 # 利用者は MagnetHub.app.zip を解凍して MagnetHub.app を「アプリケーション」へ入れるだけ。
 # 以後の更新はアプリ単体（起動時に署名・ハッシュ検証して自動入替＋再起動）。コマンド不要。
 # push では走らせない（アセットが変わると署名済み manifest のハッシュと合わなくなるため手動実行のみ）。
+# v34〜: channel=beta（試行用）は Release を prerelease（Latest にしない）で作る。zip の置き場は同じ。
+#         どちらのチャンネルに配るかはこのワークフローではなく、後で署名する manifest（sign-manifest.yml）が決める。
 on:
   workflow_dispatch:
+    inputs:
+      channel:
+        description: '配信チャンネル（beta=試行用・prerelease／stable=全体）'
+        type: choice
+        options:
+          - beta
+          - stable
+        default: beta
+        required: true
 permissions:
   contents: write
 jobs:
@@ -12,6 +23,16 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Refuse to rebuild an already-published version
+        run: |
+          V="$(tr -d ' \n' < version.txt)"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${V}" >/dev/null 2>&1; then
+            if curl -fsSL -o /dev/null "https://github.com/${{ github.repository }}/releases/download/v${V}/MagnetHub.app.zip"; then
+              echo "::error::Release v${V} には既に MagnetHub.app.zip が公開されています。公開済みバージョンの再ビルドは禁止（version.txt を上げてください）。"
+              exit 1
+            fi
+          fi
+          echo "v${V} は未公開（または zip 未添付）。ビルドを続行します。"
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -25,8 +46,8 @@ jobs:
         working-directory: school-slack-hubot/app
         run: |
           V="$(tr -d ' \n' < ../../version.txt)"
-          grep -q "\"version\": \"${V}.0.0\"" src-tauri/tauri.conf.json || { echo "tauri.conf.json の version が v${V} と不一致"; exit 1; }
-          grep -q "APP_VERSION = '${V}'" src/update-keys.js || { echo "update-keys.js の APP_VERSION が v${V} と不一致"; exit 1; }
+          grep -q "\"version\": \"${V}.0.0\"" src-tauri/tauri.conf.json || { echo "tauri.conf.json の version が ${V}.0.0 ではありません"; exit 1; }
+          grep -q "APP_VERSION = '${V}'" src/update-keys.js || { echo "update-keys.js の APP_VERSION が v${V} と不一致です"; exit 1; }
           npm ci
           npm run sync-www
           # アイコン一式（32x32.png / 128x128.png / 128x128@2x.png / icon.icns / icon.ico）は
@@ -34,33 +55,53 @@ jobs:
           python3 -m pip install --quiet pillow
           python3 tools/make-icons.py
           ls -l src-tauri/icons
-          npm run tauri build -- --target universal-apple-darwin --bundles app
-      - name: Zip app (ditto, structure preserved)
-        run: |
-          APP="school-slack-hubot/app/src-tauri/target/universal-apple-darwin/release/bundle/macos/MagnetHub.app"
-          test -f "$APP/Contents/MacOS/magnethub"
-          ditto -c -k --keepParent "$APP" MagnetHub.app.zip
-          shasum -a 256 MagnetHub.app.zip > MagnetHub.app.zip.sha256
-          cat MagnetHub.app.zip.sha256
-      - name: Publish release asset
+          # --bundles app: dmg は作らない（配布は zip のみ・公証なしのため dmg の警告回避にもなる）
+          npx --yes @tauri-apps/cli@^2 build --target universal-apple-darwin --bundles app
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/MagnetHub.app"
+          test -d "$APP"
+          # ad-hoc 署名（Apple Developer 未加入のため。未署名より Gatekeeper の扱いが安定する）
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          # zip 化（ditto でリソースフォーク等を保持）。zip 内のトップは MagnetHub.app/
+          ditto -c -k --keepParent "$APP" "$GITHUB_WORKSPACE/MagnetHub.app.zip"
+          ls -lh "$GITHUB_WORKSPACE/MagnetHub.app.zip"
+          shasum -a 256 "$GITHUB_WORKSPACE/MagnetHub.app.zip"
+      - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
-          TAG="v$(tr -d ' \n' < version.txt)"
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "MagnetHub $TAG" \
-              --notes "Macの方は MagnetHub.app.zip を解凍し、MagnetHub.app を「アプリケーション」フォルダへ入れて開くだけです。以後の更新はアプリが自動で行います（コマンド・再ダウンロード不要）。"
-          gh release upload "$TAG" MagnetHub.app.zip MagnetHub.app.zip.sha256 --clobber
-      - name: Put app zip in repo (raw URL for in-app update)
-        # 旧版アプリ（v29/v30）は WebView fetch で取得するため CORS 可の raw.githubusercontent.com が必要。
-        # Releases ダウンロードは転送先に CORS ヘッダが無く fetch が必ず失敗する（v29-v30 の停止原因）。
-        # v32 から版ごとのパス release/v<版>/ に置く（署名前の manifest と食い違う時間を作らない）。
+          V="$(tr -d ' \n' < version.txt)"
+          TAG="v${V}"
+          # release/v${V}/ は PC 版 zip・manifest・署名の置き場。ここには置かない（zip は Release アセットのみ）。
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG は既存。アセットを追加します（channel=$CHANNEL）。"
+          else
+            if [ "$CHANNEL" = "beta" ]; then
+              gh release create "$TAG" --title "MagnetHub $TAG (beta)" --notes "MagnetHub ${TAG}（beta チャンネル試行用・prerelease）" --prerelease
+            else
+              gh release create "$TAG" --title "MagnetHub $TAG" --notes "MagnetHub ${TAG}"
+            fi
+          fi
+          # 既に同名アセットがある場合は失敗させる（--clobber しない＝公開済みアセットの差し替え禁止）。
+          gh release upload "$TAG" MagnetHub.app.zip
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+          # beta のときは prerelease のまま（Latest にしない）。stable のときは prerelease を外して Latest にする。
+          if [ "$CHANNEL" = "stable" ]; then
+            gh release edit "$TAG" --prerelease=false --latest
+          else
+            gh release edit "$TAG" --prerelease
+          fi
+      - name: Record asset hash for manifest signing
         run: |
           V="$(tr -d ' \n' < version.txt)"
           mkdir -p "release/v${V}"
-          cp MagnetHub.app.zip "release/v${V}/MagnetHub.app.zip"
+          SHA="$(shasum -a 256 MagnetHub.app.zip | awk '{print $1}')"
+          SIZE="$(stat -f%z MagnetHub.app.zip)"
+          printf '{\n  "version": %s,\n  "channel": "%s",\n  "asset": "MagnetHub.app.zip",\n  "sha256": "%s",\n  "size": %s\n}\n' "$V" "${{ inputs.channel }}" "$SHA" "$SIZE" > "release/v${V}/mac-app-asset.json"
+          cat "release/v${V}/mac-app-asset.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "release/v${V}/MagnetHub.app.zip"
-          git diff --cached --quiet || git commit -m "MagnetHub.app.zip v${V} (in-app update)"
+          git add "release/v${V}/mac-app-asset.json"
+          git commit -m "mac-app: v${V} (${{ inputs.channel }}) のアセットハッシュを記録" || echo "変更なし"
           git push
