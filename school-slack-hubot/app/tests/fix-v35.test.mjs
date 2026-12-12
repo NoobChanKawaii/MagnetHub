@@ -219,7 +219,8 @@ function makeWorld({ videos = CAT.videos, reduced = false, saveData = false, sto
 test('プレイヤー: 起動→最初の1本を720で読み→再生、2枚目は切替15秒前まで読まない、切替後は旧videoを解放', async () => {
   const w = makeWorld();
   assert.equal(w.vids.length, 2);
-  assert.ok(w.vids.every((v) => v.muted && v.loop && v.playsInline && v.getAttribute('playsinline') === ''));
+  // v36 からループしない（fix-v36 で確認）
+  assert.ok(w.vids.every((v) => v.muted && v.loop === false && v.playsInline && v.getAttribute('playsinline') === ''));
   await w.advance(0);
   assert.equal(w.api.status().kind, 'loading');
   const [first] = w.loading();
@@ -241,7 +242,7 @@ test('プレイヤー: 起動→最初の1本を720で読み→再生、2枚目�
   assert.notEqual(nxt.src, first.src);
   await w.ok(nxt);
   assert.equal(w.playing().length, 1, '先読み中は切り替えない');
-  await w.advance(14000); // 3分到達
+  await w.advance(15100); // 3分到達＋暗転1秒
   assert.equal(w.playing()[0], nxt);
   assert.equal(w.api.status().current.id, Number(nxt.src.match(/videos\/(\d+)\//)[1]));
   await w.advance(2400); // クロスフェード後
@@ -357,6 +358,7 @@ test('プレイヤー: 設定は即時反映（カテゴリ・モード・間隔
   const n = w.loading()[0];
   assert.ok(n);
   await w.ok(n);
+  await w.advance(1100); // 暗転してから切替
   assert.equal(w.playing()[0], n);
   // 間隔10分へ: 9分44秒までは先読みしない
   w.api.set({ interval: 10 });
@@ -407,6 +409,7 @@ test('プレイヤー: 先読み中にカテゴリを変えても、古い読み
   assert.ok(CAT.videos.find((x) => x[0] === Number(fresh.src.match(/videos\/(\d+)\//)[1]))[2].includes(ci));
   const newSrc = fresh.src;
   await w.ok(fresh);
+  await w.advance(1100); // 暗転してから切替
   assert.equal(w.playing()[0], fresh, '新しい1本へ切り替わる');
   assert.equal(fresh.getAttribute('src'), newSrc, '古い聞き耳に解放されていない');
   await w.advance(2400);
@@ -446,7 +449,7 @@ test('index.html: bg-videos.js → bg-player.js → app.js の順で読む・no-
 test('CSP: media-src に assets.mixkit.co（アプリ・サイト両方）', () => {
   const conf = JSON.parse(read('../src-tauri/tauri.conf.json'));
   const csp = conf.app.security.csp;
-  assert.match(csp, /media-src 'self' https:\/\/assets\.mixkit\.co;/);
+  assert.match(csp, /media-src 'self' https:\/\/assets\.mixkit\.co https:\/\/upload\.wikimedia\.org;/);
   assert.match(csp, /script-src 'self';/, 'script-src は広げない');
   if (has('../../site/server.py')) assert.match(read('../../site/server.py'), /media-src 'self' https:\/\/assets\.mixkit\.co/);
 });
@@ -456,8 +459,9 @@ test('app.js: 設定に「背景」カード（mh_bg_*・出典・注記）、�
   assert.match(app, /\["s-bg", "背景"\]/);
   assert.match(app, /bgCardHtml\(\)/);
   assert.match(app, /wireBgCard\(view\)/);
-  assert.match(app, /映像はMixkitから取得します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください/);
-  assert.match(app, /映像: Mixkit/);
+  assert.match(app, /映像はMixkit／Wikimedia Commonsから取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。/);
+  assert.match(app, /4K（2160・非常に重い）/);
+  assert.match(app, /映像: ' \+ h\(st\.current\.source \|\| \"Mixkit\"\)/);
   assert.match(app, /次の映像へ/);
   assert.ok(!app.includes('nature-slide'), '写真スライドは bg-player.js だけが作る');
   assert.ok(PLAYER.includes('nature-slide'));
@@ -465,11 +469,11 @@ test('app.js: 設定に「背景」カード（mh_bg_*・出典・注記）、�
   assert.ok(!/blur\(/.test(PLAYER), 'ぼかしは入れない');
 });
 
-test('版: v35 一式', () => {
-  assert.equal(APP_VERSION, '35');
-  assert.equal(JSON.parse(read('../src-tauri/tauri.conf.json')).version, '35.0.0');
+test('版: v35 以降の一式（版の一致は最新の fix で確認）', () => {
+  assert.ok(Number(APP_VERSION) >= 35);
+  assert.equal(JSON.parse(read('../src-tauri/tauri.conf.json')).version, APP_VERSION + '.0.0');
   for (const p of ['../../version.txt', '../../publish/version.txt', '../../publish/school-slack-hubot/version.txt']) {
-    if (has(p)) assert.equal(read(p).trim(), '35', p);
+    if (has(p)) assert.equal(read(p).trim(), APP_VERSION, p);
   }
   assert.match(JSON.parse(read('../package.json')).scripts.test, /tests\/fix-v35\.test\.mjs/);
 });

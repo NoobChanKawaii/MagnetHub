@@ -1,0 +1,10 @@
+# このファイルを wrangler.toml に名前を変えて使います（公開リポジトリの同期の都合で .txt にしています）。
+name = "magnethub-leaderboard"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+
+# 週次ランキングと回数・レート制限の記録（Workers KV 無料枠）。
+# `npx wrangler kv namespace create BOARD` で作った id をここに書きます。
+[[kv_namespaces]]
+binding = "BOARD"
+id = "ここにKVのIDを書く"

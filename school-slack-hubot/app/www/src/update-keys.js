@@ -11,4 +11,4 @@ export const DEFAULT_MANIFEST_URL = 'https://raw.githubusercontent.com/NoobChanK
 export const BETA_MANIFEST_URL = 'https://raw.githubusercontent.com/NoobChanKawaii/MagnetHub/main/release/beta/manifest.json';
 
 // この配布物の版（version.txt と揃える）。アプリ内更新通知の比較に使う
-export const APP_VERSION = '35';
+export const APP_VERSION = '36';

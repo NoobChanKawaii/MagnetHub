@@ -15,6 +15,16 @@ export async function loadProfiles(store) {
   return saved ? normalizeProfiles(saved) : defaultProfiles();
 }
 
+/** 端末のタイムゾーンでの日付 YYYY-MM-DD。 */
+export function localDay(ms = Date.now()) {
+  const d = new Date(ms), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+/** 締切日（YYYY-MM-DD）が今日より前なら true。締切の一覧・朝まとめ・締切順・「高」の根拠から外す。 */
+export function isPastDeadline(deadline, now = Date.now()) {
+  return Boolean(deadline?.due) && deadline.due < localDay(now);
+}
+
 /** 保存済み項目を名寄せ・判定して表示順に並べる（定期チェックと画面で共通）。 */
 export function judgeAll(raw, profile, judgeOpt = {}) {
   // ①100%同じもの（同じID・完全一致）だけ統合 ②別の連絡網の同じ連絡を束ねる ③判定 ④似た再通知を見分ける
@@ -29,16 +39,23 @@ export function judgeAll(raw, profile, judgeOpt = {}) {
     const th = judgeOpt.thresholds ?? { high: 80, medium: 60 };
     let score = Math.max(0, Math.min(100, judged.score + ai.adj));
     const bd = ai.adj ? [...judged.score_breakdown, { label: 'ローカルAI判定' + (ai.reasons.length ? `（${ai.reasons.join('・')}）` : ''), value: ai.adj }] : [...judged.score_breakdown];
+    // v36 追加: 締切を過ぎたもの（応募など過ぎたら意味がない連絡）は締切として扱わない。連絡は残す。
+    const nowMs = judgeOpt.now ?? Date.now();
+    const pastDue = isPastDeadline(judged.deadline, nowMs);
+    const live = pastDue ? { ...judged, deadline: null } : judged;
     // 期限・提出・個人宛てなど行動が要る根拠が無いものは「高」にしない（キーワードの重ね掛けで大げさに見えないように）
-    if (score >= th.high && !actionEvidence({ ...merged, ...judged })) {
+    if (score >= th.high && !actionEvidence({ ...merged, ...live })) {
       bd.push({ label: '行動が要る根拠（期限・提出・個人宛てなど）が無いため「中」まで', value: th.high - 1 - score });
       score = th.high - 1;
     }
     const full = merged.body || merged.title || '';
     const level = score >= th.high ? 'high' : score >= th.medium ? 'medium' : 'low';
     // 一覧用の3点（何の連絡か／締切・日時／すること）。期限切れは表示上「参考」（level/score は内部保持）
-    const b = brief({ ...merged, ...judged, level }, { now: judgeOpt.now ?? Date.now() });
+    const b = brief({ ...merged, ...judged, level }, { now: nowMs });
+    // 当日でも時刻を過ぎた締切（brief が「締切 今日（時刻を過ぎました）」）も過ぎた扱い
+    const past = pastDue || (b.expired && /^締切/.test(b.when) && judged.deadline?.due && judged.deadline.due <= localDay(nowMs));
     return { ...merged, ...judged, score, level,
+      deadline: past ? null : judged.deadline, deadline_past: past ? judged.deadline : null,
       local_ai: ai, summary: summarize(full), brief: b, display_level: b.display_level, expired: b.expired, score_breakdown: bd };
   })).sort((a, b) => (b.ts || 0) - (a.ts || 0));
 }

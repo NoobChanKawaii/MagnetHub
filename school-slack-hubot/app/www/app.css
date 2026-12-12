@@ -1587,17 +1587,7 @@ body::before { display: none; }
   from { transform: translate3d(4%, 0, 0); }
   to   { transform: translate3d(-4%, 1vh, 0); }
 }
-.forest-silhouette {
-  position: absolute; left: -2%; right: -2%; bottom: -1px; height: 24vh; z-index: 1;
-  background: linear-gradient(180deg, transparent, var(--silhouette) 46%);
-  clip-path: polygon(0 72%, 3% 58%, 5% 70%, 8% 46%, 10% 66%, 13% 52%, 16% 70%, 19% 40%, 22% 64%, 25% 50%, 28% 68%, 31% 44%, 34% 62%, 37% 54%, 40% 72%, 43% 42%, 46% 63%, 49% 52%, 52% 70%, 55% 46%, 58% 66%, 61% 50%, 64% 71%, 67% 41%, 70% 62%, 73% 54%, 76% 69%, 79% 45%, 82% 65%, 85% 52%, 88% 70%, 91% 47%, 94% 64%, 97% 55%, 100% 68%, 100% 100%, 0 100%);
-  animation: silhouette-sway 96s ease-in-out infinite alternate;
-  will-change: transform;
-}
-@keyframes silhouette-sway {
-  from { transform: translate3d(-.6%, 0, 0); }
-  to   { transform: translate3d(.6%, 0, 0); }
-}
+/* v36 追加5: 下端のギザギザ（木々のシルエット）は削除 */
 .forest-light {
   position: absolute; inset: 0; z-index: 1; opacity: .55; will-change: transform, opacity;
   background:
@@ -1714,7 +1704,7 @@ input[type=date], input[type=time], select, textarea {
   .fog { height: 30vh; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .forest-photo, .fog, .forest-silhouette, .forest-light { animation: none !important; }
+  .forest-photo, .fog, .forest-light { animation: none !important; }
 }
 .brand { color: var(--text); }
 .brand b { color: var(--accent); }
@@ -2498,7 +2488,7 @@ input[type=range]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 
 
 /* --- 静止時負荷ゼロ: 非表示タブでは背景アニメーション停止 --- */
 html.paused .fog, html.paused .nature-slide, html.paused .forest-photo,
-html.paused .forest-light, html.paused .forest-silhouette { animation-play-state: paused !important; }
+html.paused .forest-light { animation-play-state: paused !important; }
 
 @media (prefers-color-scheme: light) {
   .switch span { background: rgba(255,255,255,.5); border-color: rgba(255,255,255,.7); }
@@ -2603,7 +2593,7 @@ input[type=date],input[type=time]{font-variant-numeric:tabular-nums}
    ・大きなガラス面のぼかし半径を 22px → 12px（コストは半径に比例）、will-change を外して常駐レイヤーを減らす
    ============================================================ */
 .nature-slide, .nature-slide.on, .nature-slide.on.alt,
-.forest-photo, .fog, .forest-silhouette, .forest-light { animation: none !important; will-change: auto; }
+.forest-photo, .fog, .forest-light { animation: none !important; will-change: auto; }
 .nature-slide { transform: scale(1.04); transition: opacity 2.4s ease; }
 .nature-slide.on.alt { transform: scale(1.06) translate3d(.6%, -.4%, 0); }
 .forest-light { opacity: .45; }
@@ -2655,3 +2645,24 @@ html.paused .nature-slide { transition: none !important; }
 html.paused .bg-video { transition: none !important; }
 #s-bg .bg-now { display: flex; flex-wrap: wrap; gap: .4em 1em; align-items: center; }
 .row .why { margin-top: 2px; font-size: 11px; }
+
+/* ---------- ミニゲーム（v36 ベータ） ---------- */
+.game-wrap { display: grid; gap: 16px; }
+.game-hud { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: center; font-size: 13px; color: var(--text-2, var(--text)); margin-bottom: 8px; }
+.game-hud b { font-variant-numeric: tabular-nums; color: var(--text); }
+.game-canvas { display: block; width: 100%; max-width: min(400px, calc((100vh - 260px) * 1000 / 1400)); min-width: 220px; aspect-ratio: 1000 / 1400; margin: 0 auto; border-radius: 12px; border: 1px solid var(--line); touch-action: none; user-select: none; -webkit-user-select: none; }
+.game-btns { justify-content: center; margin-top: 10px; }
+.game-result { margin-top: 10px; text-align: center; }
+.game-sub { font-size: 13px; margin: 16px 0 6px; }
+.game-hist { margin: 0; padding-left: 18px; font-size: 13px; }
+.game-self td { background: var(--accent-soft); }
+.game-code { width: 100%; font-family: ui-monospace, monospace; font-size: 11px; }
+#g-import { font-family: ui-monospace, monospace; font-size: 12px; }
+
+/* v36-bg: 暗転切替の黒膜（映像の上・霧/ティントの下）＋ゆっくりズーム。暗転中は映像のフェードを止める */
+.bg-dim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 1.6s ease; }
+.bg-dim.on { opacity: 1; transition: opacity 1s ease; }
+.forest-bg.bg-cut .bg-video { transition: none !important; }
+.bg-video.on { animation: bg-slow-zoom 180s ease-in-out infinite alternate; }
+@keyframes bg-slow-zoom { from { transform: scale(1.02) translate3d(0, 0, 0); } to { transform: scale(1.1) translate3d(-0.8%, -0.6%, 0); } }
+@media (prefers-reduced-motion: reduce) { .bg-video.on { animation: none; } .bg-dim, .bg-dim.on { transition: none; } }

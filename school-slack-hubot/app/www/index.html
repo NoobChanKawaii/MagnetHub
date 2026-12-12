@@ -15,14 +15,13 @@
   <div class="forest-photo"></div>
   <div class="fog fog-1"></div>
   <div class="fog fog-2"></div>
-  <div class="forest-silhouette"></div>
   <div class="fog fog-3"></div>
   <div class="forest-light"></div>
 </div>
 <div class="app">
   <aside class="nav" aria-label="メインメニュー">
     <div class="brand">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="9" cy="10.5" r="1.2" fill="currentColor"/><circle cx="12" cy="10.5" r="1.2" fill="currentColor"/><circle cx="15" cy="10.5" r="1.2" fill="currentColor"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="5.5" fill="#0a2a26"/><path d="M5.5 18.5v-11l6.5 6 6.5-6v11" fill="none" stroke="#e8f6f0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="5.2" r="1.5" fill="#2dd4bf"/></svg>
       <span>Magnet<b>Hub</b></span>
     </div>
     <nav>
@@ -31,6 +30,7 @@
       <a href="#/filters" data-route="filters"><svg viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg><span><span class="lg">フィルター</span><span class="sm-only">フィルタ</span></span><em class="count" id="nav-sugg"></em></a>
       <a href="#/calendar" data-route="calendar" class="sm-hide" hidden><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>締切カレンダー</span></a>
       <a href="#/concierge" data-route="concierge"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><span>コンシェルジュ</span></a>
+      <a href="#/game" data-route="game"><svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4"/></svg><span><span class="lg">ミニゲーム</span><span class="sm-only">ゲーム</span></span></a>
       <a href="#/settings" data-route="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>設定</span></a>
       <a href="#/status" data-route="status" class="sm-hide"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>監視状態</span></a>
     </nav>
@@ -66,7 +66,10 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 <script src="./bg-videos.js"></script>
+<script src="./bg-long.js"></script>
 <script src="./bg-player.js"></script>
+<script src="./game-core.js"></script>
+<script src="./game-ui.js"></script>
 <script type="module" src="./src/boot-web.js"></script>
 </body>
 </html>

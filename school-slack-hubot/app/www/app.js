@@ -26,8 +26,8 @@
   function bgStatusHtml(st) {
     if (!st) return "背景映像は使えません";
     if (st.kind === "video" && st.current) {
-      return "<span>再生中: <b>" + h(st.current.title) + "</b>（" + h(st.current.q) + "p）</span>" +
-        '<span class="muted">映像: Mixkit — <a href="' + h(st.current.page) + '" target="_blank" rel="noopener noreferrer">元ページ</a></span>';
+      return "<span>再生中: <b>" + h(st.current.title) + "</b>（" + h(st.current.q) + "p" + (st.current.note ? "・" + h(st.current.note) : "") + "）</span>" +
+        '<span class="muted">映像: ' + h(st.current.source || "Mixkit") + ' — <a href="' + h(st.current.page) + '" target="_blank" rel="noopener noreferrer">元ページ</a></span>';
     }
     if (st.kind === "loading") return "<span>映像を読み込み中…（" + h(st.count) + " 本から選びます）</span>";
     return "<span>写真を表示中" + h(BG_REASON[st.reason] || "") + "</span>";
@@ -40,11 +40,11 @@
     return '<section class="card" id="s-bg"><div class="card-h"><h2>背景</h2><span class="muted small">大自然の映像（ベータ）・写真・静止から選べます（この端末だけの設定・すぐ反映）</span></div><div class="card-b">' +
       '<div class="form-grid"><label class="field"><span>モード</span><select id="bg-mode">' + opt("video", "映像", st.mode) + opt("photo", "写真（従来）", st.mode) + opt("still", "静止（写真固定）", st.mode) + "</select></label>" +
       '<label class="field"><span>カテゴリ</span><select id="bg-cat">' + opt("all", "すべて", st.cat) + cats.map((c) => opt(c, C.CAT_LABELS[c] || c, st.cat)).join("") + "</select></label>" +
-      '<label class="field"><span>画質</span><select id="bg-quality">' + opt("auto", "自動（720まで）", st.quality) + opt("1080", "1080（とても重い）", st.quality) + opt("720", "720", st.quality) + opt("360", "360（軽い）", st.quality) + "</select></label>" +
+      '<label class="field"><span>画質</span><select id="bg-quality">' + opt("auto", "自動（720まで）", st.quality) + opt("2160", "4K（2160・非常に重い）", st.quality) + opt("1080", "1080（とても重い）", st.quality) + opt("720", "720", st.quality) + opt("360", "360（軽い）", st.quality) + "</select></label>" +
       '<label class="field"><span>切り替え間隔</span><select id="bg-interval">' + C.INTERVALS.map((m) => opt(m, m + "分", st.interval)).join("") + "</select></label></div>" +
       '<div class="bg-now small" id="bg-now">' + bgStatusHtml(B.status()) + "</div>" +
       '<div class="btn-flex"><button class="btn" id="bg-next" type="button">次の映像へ</button></div>' +
-      '<p class="note small">映像はMixkitから取得します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。1080 は1本あたり数十MBと重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
+      '<p class="note small">映像はMixkit／Wikimedia Commonsから取得します。1つの映像は数分続き、切り替えは暗転します。連絡の内容など個人情報は送信しません。通信量が気になる場合は写真／360を選んでください。4K・1080は1本あたり数十MB以上と重く、無い映像は自動で画質を下げます。視差効果を減らす設定・省データ・バッテリー残量が少ない時・オフライン時は自動で写真になります。</p>' +
       "</div></section>";
   }
   let bgUnsub = null;
@@ -188,12 +188,14 @@
     location.hash = "#/" + name + qs;
   }
   let lastHash = location.hash;
+  let routeCleanup = null; /* v36: 画面を離れる時の後始末（ミニゲームのループ停止など） */
   async function onRoute() {
     if (leaveGuard && !leaveGuard()) {
       history.replaceState(null, "", lastHash || "#/settings");
       return;
     }
     leaveGuard = null;
+    if (routeCleanup) { try { routeCleanup(); } catch (e) { /* noop */ } routeCleanup = null; }
     if (!cfg) await loadCfg();
     lastHash = location.hash;
     closeDrawer();
@@ -584,7 +586,7 @@
             (m.due ? ' <span class="chip dl">締切 ' + h(m.due) + "・" + h(dueLabel(m.due).text) + "</span>" : "") +
             (m.diff ? '<div class="small">違い: ' + h(m.diff) + "</div>" : '<div class="small muted">本文の違いなし</div>') + "</div>").join("") + "</dd>" : "") +
       (whyOf(it) ? "<dt>判定理由</dt><dd class=\"small\">" + h(whyOf(it)) + (it.update ? "<div>旧締切 " + h(it.update.from) + " → 新締切 " + h(it.update.to) + "</div>" : "") + "</dd>" : "") +
-      "<dt>締切</dt><dd>" + (dl ? h(it.deadline.due) + '　<span class="chip dl ' + (dl.cls === "over" || dl.cls === "today" ? "over" : "") + '">' + h(dl.text) + '</span><div class="small muted">「' + h(it.deadline.phrase) + "」から推定</div>" : "—") + "</dd>" +
+      "<dt>締切</dt><dd>" + (dl ? h(it.deadline.due) + '　<span class="chip dl ' + (dl.cls === "over" || dl.cls === "today" ? "over" : "") + '">' + h(dl.text) + '</span><div class="small muted">「' + h(it.deadline.phrase) + "」から推定</div>" : it.deadline_past ? '<span class="muted">' + h(it.deadline_past.due) + " に終了（過ぎた締切は締切一覧・朝まとめ・締切順に出しません）</span>" : "—") + "</dd>" +
       (it.reason ? "<dt>監視側の理由</dt><dd>" + h(it.reason) + "</dd>" : "") +
       "<dt>フィルター</dt><dd>" + h(it.filter.profile) + (it.filter.matched.length
         ? '<div class="matched">' + it.filter.matched.map((m) => '<span class="chip op-' + m.op + '">' + h(m.name) + "・" + h(OPL[m.op]) + "</span>").join("") + "</div>"
@@ -857,7 +859,7 @@
       view.innerHTML =
         '<div class="page-head"><div><h1>設定</h1><p>監視チャンネル・重要度ルール・通知条件・連絡網。保存すると即座に一覧の重要度に反映されます。</p></div></div>' +
         '<div class="settings"><nav class="toc">' +
-        [["s-ch", "監視チャンネル"], ["s-ex", "除外チャンネル"], ["s-rules", "キーワードルール"], ["s-th", "重要度の閾値"], ["s-notify", "通知条件"], ["s-judge", "重要度判定"]].concat(legacy ? [["s-src", "データ元"]] : [], [["s-hub", "連絡網・名寄せ"], ["s-col", "収集部（Gmail・N Lobby）"], ["s-upd", "遠隔アップデート"], ["s-bg", "背景"]], legacy ? [["s-res", "常駐監視へ反映"]] : [])
+        [["s-ch", "監視チャンネル"], ["s-ex", "除外チャンネル"], ["s-rules", "キーワードルール"], ["s-th", "重要度の閾値"], ["s-notify", "通知条件"], ["s-judge", "重要度判定"]].concat(legacy ? [["s-src", "データ元"]] : [], [["s-hub", "連絡網・名寄せ"]], legacy ? [["s-col", "収集部（Gmail・N Lobby）"]] : [], [["s-upd", "遠隔アップデート"], ["s-bg", "背景"]], legacy ? [["s-res", "常駐監視へ反映"]] : [])
           .map(([id, l]) => '<a href="#" data-to="' + id + '">' + l + "</a>").join("") + "</nav>" +
         '<div class="sections">' +
         // 監視チャンネル
@@ -913,15 +915,15 @@
         "</div></section>" : "") +
         // 連絡網（情報ハブ）
         '<section class="card" id="s-hub"><div class="card-h"><h2>連絡網・名寄せ</h2><span class="muted small">' + (legacy ? "Slack・Gmail・N Lobby の収集部が積むキュー（読み取り専用で参照）" : "Slack・Gmail・N Lobby をアプリ内で収集（読み取り専用）") + '</span></div><div class="card-b">' +
-        ["slack", "gmail", "nlobby"].map((src) => '<div class="form-grid"><label class="check"><input type="checkbox" data-path="hub.sources.' + src + '.enabled" ' + (s.hub.sources[src].enabled ? "checked" : "") + ">" + srcBadge(src) + " を集める</label>" +
-          (!legacy ? "" : src === "slack" ? '<span class="hint">キューは「データ元 → 報告キュー」</span>' : '<label class="field"><span>' + h(SOURCE[src]) + ' のキュー（JSON Lines）</span><input type="text" data-path="hub.sources.' + src + '.queue_file" value="' + h(s.hub.sources[src].queue_file) + '"></label>') + "</div>").join("") +
+        (legacy ? ["slack", "gmail", "nlobby"].map((src) => '<div class="form-grid"><label class="check"><input type="checkbox" data-path="hub.sources.' + src + '.enabled" ' + (s.hub.sources[src].enabled ? "checked" : "") + ">" + srcBadge(src) + " を集める</label>" +
+          (src === "slack" ? '<span class="hint">キューは「データ元 → 報告キュー」</span>' : '<label class="field"><span>' + h(SOURCE[src]) + ' のキュー（JSON Lines）</span><input type="text" data-path="hub.sources.' + src + '.queue_file" value="' + h(s.hub.sources[src].queue_file) + '"></label>') + "</div>").join("") : '<p class="note small">ログインすると Slack・Gmail・N Lobby の3つとも自動で集めます。集めるものの選択やオン／オフの操作は不要です（セッションが切れたときだけ再ログインしてください）。</p>') +
         '<label class="field"><span>N Lobby の元ページへのリンクを許すホスト名（空ならリンクを出さない）</span><input type="text" data-path="hub.sources.nlobby.link_host" value="' + h(s.hub.sources.nlobby.link_host) + '" placeholder="例: example.ed.jp"></label>' +
         '<div class="form-grid"><label class="check"><input type="checkbox" data-path="hub.merge.enabled" ' + (s.hub.merge.enabled ? "checked" : "") + ">別の連絡網の同じ連絡を1件に束ねる</label>" +
         '<label class="field"><span>束ねる時間幅（時間）</span><input type="number" data-path="hub.merge.window_hours" min="1" max="336" value="' + s.hub.merge.window_hours + '"></label>' +
         '<label class="field"><span>本文の類似度（0.3〜1.0）</span><input type="number" data-path="hub.merge.threshold" min="0.3" max="1" step="0.05" value="' + s.hub.merge.threshold + '"></label></div>' +
         '<p class="note small">Gmail は既読化・ラベル変更・送信をせず、N Lobby は閲覧だけです。同じ連絡網の中の似た投稿は束ねません。</p></div></section>' +
-        // 収集部（Gmail・N Lobby）
-        '<section class="card" id="s-col"><div class="card-h"><h2>収集部（Gmail・N Lobby）</h2><span class="muted small">定期チェック（tick.py）のたびに、オンのものだけが読み取り専用で集める</span></div><div class="card-b">' +
+        // 収集部（旧・常駐構成のみ。アプリ版はログインで3ソース自動収集）
+        (legacy ? '<section class="card" id="s-col"><div class="card-h"><h2>収集部（Gmail・N Lobby）</h2><span class="muted small">定期チェック（tick.py）のたびに、オンのものだけが読み取り専用で集める</span></div><div class="card-b">' +
         '<div class="form-grid"><label class="check"><input type="checkbox" data-path="collectors.gmail.enabled" ' + (s.collectors.gmail.enabled ? "checked" : "") + ">" + srcBadge("gmail") + " を IMAP（読み取り専用）で集める</label></div>" +
         '<div class="form-grid"><label class="field"><span>学校のメールアドレス</span><input type="text" data-path="collectors.gmail.address" value="' + h(s.collectors.gmail.address) + '" placeholder="例: your.name@your-school.ed.jp" autocomplete="off"></label>' +
         '<label class="field"><span>アプリパスワードを入れた環境変数の名前</span><input type="text" data-path="collectors.gmail.password_env" value="' + h(s.collectors.gmail.password_env) + '" placeholder="MAGNETHUB_GMAIL_PASSWORD"></label>' +
@@ -933,7 +935,7 @@
         '<div class="form-grid"><label class="field"><span>お知らせのページ URL（1行に1つ。https://）</span><textarea rows="3" data-nl-urls="nlobby_notice" placeholder="未設定なら何もしません">' + h(s.collectors.nlobby.urls.filter((u) => u.kind === "nlobby_notice").map((u) => u.url).join("\n")) + "</textarea></label>" +
         '<label class="field"><span>スクーリング時間割のページ URL（1行に1つ）</span><textarea rows="3" data-nl-urls="schedule">' + h(s.collectors.nlobby.urls.filter((u) => u.kind === "schedule").map((u) => u.url).join("\n")) + "</textarea></label></div>" +
         '<p class="note small">N Lobby の実際の URL は未確認です。自分のブラウザで開いたページの URL を貼ってください。初回は <code class="mono">python3 collectors/nlobby_collect.py login</code> で開いた画面に本人がログインします（パスワードは保存しません）。ページを開いて読むだけで、クリック・申込・提出はしません。</p>' +
-        "</div></section>" +
+        "</div></section>" : "") +
         // 遠隔アップデート
         '<section class="card" id="s-upd"><div class="card-h"><h2>遠隔アップデート</h2><span class="muted small">配布元の更新を定期確認して自動で最新にする</span></div><div class="card-b">' +
         // アプリ単体更新のチャンネル（アプリ版のみ。端末内だけに保存し、次回起動時の更新確認から有効）
@@ -1593,6 +1595,12 @@
   // ============================================================
   // セットアップ・使い方（定期チェック基本形。学校アカウント＋フィルターだけで完結）
   // ============================================================
+
+  // ミニゲーム（v36 ベータ）: game-ui.js / game-core.js。記録は端末内、ランキングURL設定時だけ送信
+  routes.game = async () => {
+    if (!window.MHGameUI || !window.MHGameCore) { view.innerHTML = '<div class="card"><div class="empty">ミニゲームを読み込めませんでした</div></div>'; return; }
+    routeCleanup = window.MHGameUI.mount(view, { h, toast });
+  };
 
   // コンシェルジュ: アプリ内だけで完結。提案→確認後適用。外部送信なし。
   const conciergeLog = [];
