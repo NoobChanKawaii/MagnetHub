@@ -27,6 +27,8 @@ export function updateResultText(r) {
   return null;
 }
 export async function runAppUpdate(env = globalThis) {
+  // AndroidはAPKとして更新する（Mac用zip入替は誤動作するため走らせない）
+  if (env.Capacitor) return { status: 'unsupported', reason: 'android-apk' };
   const doc = env.document;
   let bar = null;
   let r;

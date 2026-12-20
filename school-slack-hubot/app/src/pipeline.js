@@ -130,7 +130,7 @@ export async function runCollection(collectors, store, opt = {}) {
   const activeId = opt.profileId ?? (await store.get('active_profile'));
   const profile = profiles.find(p => p.id === activeId) ?? profiles[0];
   // v40: 定期チェック（通知）も画面と同じ判定オプション（設定＋学習＋要る/要らない）で判定する
-  const judgeOpt = opt.judgeOpt ?? { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets, learned: opt.learned, learningCap: opt.learningCap };
+  const judgeOpt = { now: Date.parse(nowIso), ...(opt.judgeOpt ?? { thresholds: opt.thresholds, myNames: opt.myNames, channelSets: opt.channelSets, learned: opt.learned, learningCap: opt.learningCap }) };
 
   // 通知済みかどうかは名寄せ後の束で見る。束の誰か1件でも前回からあれば、
   // 新しい出所が既存の束に加わっただけ（または代表が入れ替わっただけ）なので再通知しない。

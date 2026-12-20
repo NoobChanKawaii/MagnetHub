@@ -1,64 +1,75 @@
-# MagnetHub Android APK クラウドビルド（設計雛形・未公開）
-# app/ フォルダをリポジトリのルートに置く想定。
-# 個人情報は含めない。公開・Release作成はユーザー確認後のみ。
-name: android-apk
-
+# 実配置はリポジトリ直下 .github/workflows/android-app.yml（publish/docs/android-app-workflow.yml.txt が正本）
+name: android-app
+# Android用 MagnetHub APK をビルドして Releases に置く（正式版）。
+# 利用者は MagnetHub-Android.apk を開いてインストールするだけ（不明なアプリ許可はOS必須手順）。
+# 署名: Secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS /
+# ANDROID_KEY_PASSWORD）があればリリース署名。無ければデバッグ署名APKを作るが、
+# CIごとに鍵が変わるため次版を上書き更新できない。正式配布前にSecrets設定が必須。
+# pushでは走らせない（手動実行のみ。mac-appと同じ版タグ v<内部版> に添付する）。
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
-
+    inputs:
+      channel:
+        description: '配信チャンネル（beta=試行用・prerelease／stable=全体）'
+        type: choice
+        options: [beta, stable]
+        default: stable
+        required: true
 permissions:
-  contents: read
-
+  contents: write
 jobs:
-  build:
+  build-android-app:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
+        with: { node-version: 20 }
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Install and sync web assets
+        with: { distribution: temurin, java-version: '17' }
+      - name: Sync web assets and verify version
+        working-directory: school-slack-hubot/app
         run: |
+          V="$(tr -d ' \n' < ../../version.txt)"
+          grep -q "APP_VERSION = '${V}'" src/update-keys.js || { echo "APP_VERSION不一致"; exit 1; }
+          grep -q "versionCode ${V}" android/app/build.gradle || { echo "versionCode不一致"; exit 1; }
           npm ci
           npm run sync-www
-          npx cap sync android
-      - name: Build debug APK
-        working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: magnethub-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      # リリース署名はSecrets設定時のみ。鍵はリポジトリに入れない。
-      - name: Build signed release APK (only if secrets are set)
-        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+          npm run sync-android
+      - name: Build APK
+        working-directory: school-slack-hubot/app/android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-          cd android
-          ./gradlew assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-          rm -f "$RUNNER_TEMP/release.keystore"
-      - uses: actions/upload-artifact@v4
-        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            rm -f "$RUNNER_TEMP/release.keystore"
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/MagnetHub-Android.apk"
+          else
+            echo "::warning::署名Secrets未設定のためデバッグ署名APKです。次版への上書き更新はできません。正式配布前にSecretsを設定してください。"
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/MagnetHub-Android.apk"
+          fi
+          cd "$GITHUB_WORKSPACE" && sha256sum MagnetHub-Android.apk > MagnetHub-Android.apk.sha256 && cat MagnetHub-Android.apk.sha256
+      - name: Publish release asset
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        with:
-          name: magnethub-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: warn
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          TAG="v$(tr -d ' \n' < version.txt)"
+          NOTES="Androidの方は MagnetHub-Android.apk を開いてインストールしてください（不明なアプリのインストール許可が必要な場合があります）。"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$CHANNEL" = "beta" ]; then
+              gh release create "$TAG" --title "MagnetHub $TAG（ベータ）" --prerelease --latest=false --notes "$NOTES"
+            else
+              gh release create "$TAG" --title "MagnetHub $TAG" --notes "$NOTES"
+            fi
+          fi
+          gh release upload "$TAG" MagnetHub-Android.apk MagnetHub-Android.apk.sha256 --clobber

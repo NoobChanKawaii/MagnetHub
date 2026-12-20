@@ -149,7 +149,7 @@ test('ログイン画面: 自動入室せずGoogleボタン押下まで待機、
   const html = doc.created.innerHTML;
   assert.match(html, /<div id="mh-login-done" hidden>/); // Googleボタン押下前は完了ボタン非表示
   assert.doesNotMatch(html, /mh-login-continue|自動で入ります/); // 勝手にログインしない
-  assert.match(html, /⌘\+Tab/); // 外部ブラウザからの戻り方を案内
+  assert.match(html, /このMagnetHubの画面に戻って/); // 外部ブラウザからの戻り方を案内（Android共通文言）
   await doc.els['mh-google-login'].handlers.click();
   assert.deepEqual(invoked[0], ['open_login_window', { target: 'google' }]);
   assert.match(doc.els['mh-login-status'].textContent, /自動でダッシュボード/);

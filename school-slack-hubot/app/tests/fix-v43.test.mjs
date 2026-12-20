@@ -8,12 +8,12 @@ import { defaultProfiles } from '../src/core/filters.js';
 import { APP_VERSION, DISPLAY_VERSION } from '../src/update-keys.js';
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
-test('版: 正式版3（内部43）一式、CSPに外部AI先がない', () => {
-  assert.equal(APP_VERSION, '43');
-  assert.equal(DISPLAY_VERSION, '3');
-  assert.equal(read('../../version.txt').trim(), '43');
+test('版: 正式版3（内部43）以降、CSPに外部AI先がない', () => {
+  assert.ok(Number(APP_VERSION) >= 43);
+  assert.equal(Number(DISPLAY_VERSION), Number(APP_VERSION) - 40);
+  assert.equal(read('../../version.txt').trim(), APP_VERSION);
   const conf = JSON.parse(read('../src-tauri/tauri.conf.json'));
-  assert.equal(conf.version, '43.0.0');
+  assert.equal(conf.version, APP_VERSION + '.0.0');
   assert.doesNotMatch(conf.app.security.csp, /generativelanguage|openai|anthropic/i);
   assert.equal(existsSync(new URL('../src/concierge-ai.js', import.meta.url)), false);
 });
@@ -77,12 +77,12 @@ test('ローカル絶対: 保存済みAPIキーは消え、外部AIエンドポ�
   assert.deepEqual(chat.proposal.block.match.senders, ['田中先生']);
 });
 
-test('サイト/仕様書: ローカル絶対・正式版v3', () => {
+test('サイト/仕様書: ローカル絶対・正式版v3以降', () => {
   const site = read('../../publish/docs/index.html');
-  assert.match(site, /正式版 v3/);
+  assert.match(site, /正式版 v[3-9]/);
   assert.match(site, /外部AIは使いません/);
   const spec = read('../../publish/docs/spec.html');
-  assert.match(spec, /正式版v3/);
+  assert.match(spec, /正式版v[3-9]/);
   assert.match(spec, /指示文に本名や学校の情報を書いても外へ送りません/);
   assert.doesNotMatch(site + spec, /Gemini APIキー/);
 });

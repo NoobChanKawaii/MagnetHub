@@ -16,7 +16,7 @@ export async function maybeMorningDigest(store, now = new Date()) {
   const raw = (await store.get('items').catch(() => null)) ?? [];
   const profiles = await loadProfiles(store);
   const profile = profiles.find(x => x.id === state.profileId) ?? profiles[0];
-  const entry = buildDigestEntry(judgeAll(raw, profile, state.judgeOpt ?? {}), { now });
+  const entry = buildDigestEntry(judgeAll(raw, profile, { now: now.getTime(), ...(state.judgeOpt ?? {}) }), { now });
   // 締切0件の日も「出した」扱いにして、その日は再判定しない
   await store.set('state', { ...state, morningDigestSent: `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}` });
   if (!entry) return null;
@@ -145,9 +145,14 @@ export function webviewFetchers(env = globalThis) {
   const p = cap?.registerPlugin?.('MagnetCollect') ?? cap?.Plugins?.MagnetCollect;
   if (!p?.fetch) return null;
   const make = (source) => async () => {
-    const r = await p.fetch({ source });
+    let r, timer = null;
+    const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(collectError('timeout', 'host-no-reply')), COLLECT_INVOKE_TIMEOUT_MS); });
+    try { r = await Promise.race([p.fetch({ source }), limit]); }
+    catch (e) { throw e?.code === 'timeout' ? e : collectError('ipc'); }
+    finally { clearTimeout(timer); }
     if (r?.loginRequired) return { loginRequired: true };
-    return Array.isArray(r?.items) ? r.items : [];
+    if (r?.error) throw collectError(r.error, r.detail ?? (r.stage ? 'stage:' + r.stage : undefined));
+    return { items: Array.isArray(r?.items) ? r.items : [], unreadSnapshot: r?.unreadSnapshot === true };
   };
   return Object.fromEntries(SOURCES.map(s => [s, make(s)]));
 }

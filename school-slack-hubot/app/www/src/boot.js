@@ -120,6 +120,12 @@ export async function openLogin(target = 'google', env = globalThis) {
   if (typeof invoke === 'function') {
     try { await invoke('open_login_window', { target }); return 'in-app'; } catch { /* 外部ブラウザへ */ }
   }
+  // Android: アプリ内の公式ログイン窓（Cookieを収集WebViewと共有するため外部ブラウザでは駄目）
+  const cap = env.Capacitor;
+  const p = cap?.registerPlugin?.('MagnetCollect') ?? cap?.Plugins?.MagnetCollect;
+  if (p?.openLogin) {
+    try { const r = await p.openLogin({ target }); return r?.done ? 'in-app-done' : 'in-app'; } catch { /* 下へ */ }
+  }
   return (await openExternal(LOGIN_URLS[target] ?? GOOGLE_LOGIN_URL, env)) ? 'external' : false;
 }
 
@@ -143,7 +149,7 @@ export function showLoginGate(api, env = globalThis) {
       `<button class="mh-google-btn" id="mh-google-login" type="button">${GOOGLE_G}<span>Googleでログイン</span></button>` +
       '<p class="note small">押すとGoogleの公式ログイン画面が開きます。パスワードはGoogle側でのみ入力し、MagnetHubは受け取りも保存もしません。ログイン状態だけをこの端末内に暗号化して保管します。</p>' +
       '<p class="note small" id="mh-login-status" aria-live="polite"></p>' +
-      '<div id="mh-login-done" hidden><p class="note small">Gmailの受信トレイが表示されたらログイン完了です。ブラウザで開いた場合は、このMagnetHubの画面に戻って（Macは Dock の MagnetHub をクリック、または ⌘+Tab）下のボタンを押してください。</p>' +
+      '<div id="mh-login-done" hidden><p class="note small">Gmailの受信トレイが表示されたらログイン完了です。ブラウザで開いた場合は、このMagnetHubの画面に戻って下のボタンを押してください。</p>' +
       '<button class="btn primary" id="mh-login-complete" type="button" style="width:100%">ログイン完了・自動収集を開始</button></div>' +
       '<p class="note warn small" id="mh-login-err" hidden></p>' +
       '</div></section>';
@@ -166,7 +172,8 @@ export function showLoginGate(api, env = globalThis) {
     wrap.querySelector('#mh-google-login').addEventListener('click', async () => {
       wrap.querySelector('#mh-login-done').hidden = false;
       const how = await openLogin('google', env);
-      if (how === 'in-app') status('アプリ内にGoogle公式ログイン画面を開きました。ログインが終わると自動でダッシュボードへ進みます（続けてSlack・N Lobbyのログイン画面も順に開きます）。');
+      if (how === 'in-app-done') { status('ログインを確認しました。自動収集を開始します…'); complete(); }
+      else if (how === 'in-app') status('アプリ内にGoogle公式ログイン画面を開きました。ログインが終わると自動でダッシュボードへ進みます（続けてSlack・N Lobbyのログイン画面も順に開きます）。');
       else if (how === 'external') status('ブラウザでGoogle公式ログイン画面を開きました。ログイン後はこの画面に戻り「ログイン完了・自動収集を開始」を押してください。');
       else { const e = wrap.querySelector('#mh-login-err'); e.hidden = false;
         e.innerHTML = 'ブラウザを開けませんでした。次のアドレスをブラウザで開いてください：<br><a href="' + GOOGLE_LOGIN_URL + '" target="_blank" rel="noopener">' + GOOGLE_LOGIN_URL + '</a>'; }

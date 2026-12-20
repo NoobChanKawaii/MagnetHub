@@ -49,7 +49,7 @@ test('朝の締切まとめ: 通知ベルへ1件だけ、二重に出ない', as
   const e1 = await maybeMorningDigest(store, now);
   assert.ok(e1 && e1.count >= 1, JSON.stringify(e1));
   assert.equal(await maybeMorningDigest(store, now), null);
-  const api = createLocalApi({ store });
+  const api = createLocalApi({ store, now: () => now.getTime() });
   const r = await api.handle('/api/notifications');
   assert.equal(r.entries.length, 1);
   assert.equal(r.entries[0].type, 'digest');
